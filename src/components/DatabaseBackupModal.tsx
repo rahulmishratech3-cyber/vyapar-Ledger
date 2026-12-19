@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -28,6 +27,7 @@ import type {
   BackupRestoreResponse,
   ExternalBackupPreviewResponse,
   ExternalBackupPushResponse,
+  SessionUser,
   SyncEntityTable,
   SyncPayloadResponse,
 } from '../types/ledger';
@@ -201,7 +201,7 @@ async function readApiJson<T>(res: Response, fallbackError: string): Promise<T> 
 
 interface DatabaseBackupModalProps {
   initialTab?: ModalTab;
-  user: User | null;
+  user: SessionUser | null;
   activeWorkspaceId: string | null;
   onClose: () => void;
   onSignIn: () => Promise<void>;

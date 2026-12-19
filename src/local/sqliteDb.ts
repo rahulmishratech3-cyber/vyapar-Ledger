@@ -388,11 +388,9 @@ function queueOutbox(
   );
 }
 
-const DEFAULT_PROFILE_ID = '00000000-0000-4000-8000-000000000001';
-
 function createEmptyProfile(): BusinessProfile {
   return {
-    id: DEFAULT_PROFILE_ID,
+    id: newUuid(),
     legalName: '',
     tradeName: '',
     gstin: '',
@@ -471,8 +469,8 @@ function purgeHardcodedSeedDataAndEnsureProfile(db: Database): void {
   );
 
   if (purgedAllFlag.length === 0) {
-    wipeAllLedgerTables(db);
-    return;
+    // Only mark the migration flag without destroying existing user records
+    db.run(`INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('purged_all_data_v2', '1')`);
   }
 
   const existingProfile = queryRows<{ cnt: number }>(

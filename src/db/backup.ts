@@ -5,6 +5,7 @@ import { Client } from 'pg';
 import { db } from './index.ts';
 import {
   buildVerifiedTlsOptions as buildTlsOptions,
+  loadConfiguredCaCert,
   stripConflictingSslParams,
 } from './tls.ts';
 import {
@@ -351,16 +352,72 @@ function emptyCounts(): BackupTableCounts {
 }
 
 function toStr(value: unknown, fallback = ''): string {
-  return typeof value === 'string'
-    ? value
-    : value === null || value === undefined
-      ? fallback
-      : String(value);
+  const raw =
+    typeof value === 'string'
+      ? value
+      : value === null || value === undefined
+        ? fallback
+        : String(value);
+  return raw.replace(/\u0000/g, '');
 }
 
 function toNum(value: unknown, fallback = 0): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+const PG_INT4_MAX = 2_147_483_647;
+
+function toSafeVersion(value: unknown): number {
+  const n = Math.trunc(toNum(value, 1));
+  if (n < 1) return 1;
+  return n > PG_INT4_MAX ? PG_INT4_MAX : n;
+}
+
+export function formatRestoreDbError(err: unknown): string {
+  const code =
+    err && typeof err === 'object'
+      ? String(
+          (err as { code?: unknown }).code ??
+            ((err as { cause?: { code?: unknown } }).cause?.code ?? ''),
+        )
+      : '';
+  const raw =
+    err instanceof Error
+      ? `${err.message} ${err.cause instanceof Error ? err.cause.message : ''}`
+      : '';
+
+  if (code === '22003' || /out of range/i.test(raw)) {
+    return 'A numeric value in the backup file is out of range for PostgreSQL.';
+  }
+  if (code === '22021' || /invalid byte sequence|0x00/i.test(raw)) {
+    return 'The backup contains invalid text characters that PostgreSQL rejected.';
+  }
+  if (code === '23502' || /null value in column/i.test(raw)) {
+    return 'A required field was missing in the backup data.';
+  }
+  if (code === '23505' || /duplicate key/i.test(raw)) {
+    return 'A record ID conflict occurred while restoring into PostgreSQL. Try Merge mode or check duplicate rows.';
+  }
+  if (code === '42P01' || /relation .* does not exist/i.test(raw)) {
+    return 'Required PostgreSQL tables are missing on the server database. Push the database schema first.';
+  }
+  if (code === '42703' || /column .* does not exist/i.test(raw)) {
+    return 'The PostgreSQL table schema is outdated. Push the latest database schema first.';
+  }
+  if (/self-signed certificate|unable to verify/i.test(raw)) {
+    return 'PostgreSQL TLS certificate verification failed. Configure DATABASE_SSL_CA with prod-ca-2021.crt.';
+  }
+  if (/password authentication failed/i.test(raw)) {
+    return 'PostgreSQL authentication failed. Check server database credentials.';
+  }
+  if (/timeout|timed out|ECONNREFUSED|ENOTFOUND|ENETUNREACH/i.test(raw)) {
+    return 'Could not reach the PostgreSQL database server. Check connectivity and try again.';
+  }
+  if (/Database TLS certificate verification failed/i.test(raw)) {
+    return raw.trim();
+  }
+  return 'Failed to restore backup into PostgreSQL.';
 }
 
 function toDate(value: unknown, fallback = new Date()): Date {
@@ -533,7 +590,7 @@ function normalizeRowForTable(
 
   const updatedAt = toDate(pick(p, 'updatedAt', 'updated_at'), now);
   const deletedAt = toNullableDate(pick(p, 'deletedAt', 'deleted_at'));
-  const version = Math.max(1, Math.trunc(toNum(pick(p, 'version', 'version'), 1)));
+  const version = toSafeVersion(pick(p, 'version', 'version'));
 
   switch (tableName) {
     case 'business_profiles':
@@ -842,7 +899,12 @@ export async function restoreWorkspaceFromBackup(
 ): Promise<BackupRestoreResponse> {
   const userWorkspaces = await upsertUserAndEnsureWorkspace(uid, email, displayName);
   const ownedWorkspaceIds = new Set(userWorkspaces.map((w) => w.id));
-  const workspace = await resolveWorkspace(uid, email, displayName, opts.workspaceId);
+  const workspace = opts.workspaceId
+    ? userWorkspaces.find((w) => w.id === opts.workspaceId)
+    : userWorkspaces[0];
+  if (!workspace) {
+    throw new Error('UNAUTHORIZED_WORKSPACE');
+  }
   const mode: BackupRestoreMode = opts.mode === 'replace' ? 'replace' : 'merge';
   const serverTime = new Date();
   let restoredCount = 0;
@@ -912,6 +974,15 @@ export async function restoreWorkspaceFromBackup(
       const rowsToRelocate: Array<Record<string, unknown>> = [];
       for (const [id, row] of normalizedById.entries()) {
         if (blockedIds.has(id)) {
+          if (tableName === 'business_profiles') {
+            // Remap colliding profile IDs (e.g. legacy default profile UUID) to this workspace
+            rowsToUpsert.push({
+              ...row,
+              id: `profile-${workspace.id}`,
+              workspaceId: workspace.id,
+            });
+            continue;
+          }
           skippedCount++;
           continue;
         }
@@ -1114,8 +1185,11 @@ function sanitizePgError(err: unknown, sourceType?: 'supabase' | 'postgresql'): 
   if (/timeout|timed out/i.test(raw)) {
     return 'Connection timed out. Verify the host, port, and firewall/pooler settings.';
   }
-  if (/ECONNREFUSED|ENOTFOUND/i.test(raw)) {
-    return 'Unable to reach the remote database host.';
+  if (/ECONNREFUSED|ENOTFOUND|ENETUNREACH|EAI_AGAIN/i.test(raw)) {
+    if (sourceType === 'supabase') {
+      return 'Unable to reach the Supabase host. If you used the Direct Connection URL (db.*.supabase.co), it is often IPv6-only — switch to the Supabase Session Pooler URL (aws-0-*.pooler.supabase.com:5432) from Project Settings → Database → Connect.';
+    }
+    return 'Unable to reach the remote database host. Check the host, port, and firewall rules.';
   }
   if (/SSL/i.test(raw)) {
     return 'The remote PostgreSQL server rejected the TLS/SSL connection.';
@@ -1136,7 +1210,7 @@ async function createReadOnlyExternalClient(
   databaseName: string;
 }> {
   const info = await validateExternalPostgresUrl(connectionUrl);
-  const ssl = buildTlsOptions(caCert);
+  const ssl = buildTlsOptions(caCert?.trim() || loadConfiguredCaCert(info.parsedUrl.toString()));
   const client = new Client({
     connectionString: stripConflictingSslParams(info.parsedUrl),
     ssl,
@@ -1565,7 +1639,7 @@ export async function pushWorkspaceToExternalPostgres(
   const mode: BackupRestoreMode = opts.mode === 'replace' ? 'replace' : 'merge';
   const createMissingTables = opts.createMissingTables !== false;
   const info = await validateExternalPostgresUrl(opts.connectionUrl);
-  const ssl = buildTlsOptions(opts.caCert);
+  const ssl = buildTlsOptions(opts.caCert?.trim() || loadConfiguredCaCert(info.parsedUrl.toString()));
   const sourceTables = await readWorkspaceTables(workspace.id);
 
   const client = new Client({

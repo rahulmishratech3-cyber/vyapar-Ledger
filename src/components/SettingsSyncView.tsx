@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
 import {
   Check,
   CloudDownload,
@@ -20,10 +19,11 @@ import {
   Upload,
   Users,
 } from 'lucide-react';
+import { AdminUsersPanel } from './AdminUsersPanel';
 import { BankQrCode } from './BankQrCode';
 import { DatabaseBackupModal } from './DatabaseBackupModal';
 import {
-  DEFAULT_LOGIN_EMAIL,
+  auth,
   formatFirebaseAuthError,
   hasPasswordProvider,
   sendPasswordReset,
@@ -39,12 +39,14 @@ import {
   getStateName,
   INDIAN_STATES,
   type BusinessProfile,
+  type SessionUser,
   type SyncWorkspaceInfo,
 } from '../types/ledger';
 
 interface SettingsSyncViewProps {
   profile: BusinessProfile;
-  user: User | null;
+  user: SessionUser | null;
+  isAdmin?: boolean;
   workspaces: SyncWorkspaceInfo[];
   activeWorkspaceId: string | null;
   pendingSyncCount: number;
@@ -138,6 +140,7 @@ async function compressQrFile(file: File): Promise<string> {
 export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
   profile,
   user,
+  isAdmin = false,
   workspaces,
   activeWorkspaceId,
   pendingSyncCount,
@@ -362,9 +365,17 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
       setPasswordMsg({ type: 'err', text: 'Passwords do not match.' });
       return;
     }
+    const fbUser = auth.currentUser;
+    if (!fbUser || user.authSource !== 'firebase') {
+      setPasswordMsg({
+        type: 'err',
+        text: 'Managed account passwords must be updated by your administrator.',
+      });
+      return;
+    }
     setSavingPassword(true);
     try {
-      const result = await setOrUpdateAccountPassword(user, newPassword);
+      const result = await setOrUpdateAccountPassword(fbUser, newPassword);
       setNewPassword('');
       setConfirmNewPassword('');
       setPasswordMsg({
@@ -427,7 +438,14 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
   };
 
   return (
-    <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
+    <div className="space-y-6">
+      {user && isAdmin && (
+        <AdminUsersPanel
+          currentUid={user.uid}
+          activeWorkspaceId={activeWs?.id ?? activeWorkspaceId}
+        />
+      )}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-5">
       <div className="lg:col-span-3 space-y-6">
         {/* Bank Account Details & Payment QR Section */}
         <div id="bank-details-section" className="rounded-xl border border-slate-200 bg-white">
@@ -1006,27 +1024,17 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
           {!user ? (
             <div className="space-y-2.5 pt-1">
               <p className="text-xs text-slate-600">
-                Sign in with <span className="font-mono text-slate-800">{DEFAULT_LOGIN_EMAIL}</span> (email &amp; password) or Google to sync your ledger across devices.
+                Sign in with your assigned email &amp; password or Google account to sync your ledger across devices.
               </p>
               {onOpenEmailLogin && (
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <button
-                    type="button"
-                    onClick={() => onOpenEmailLogin('signin')}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-3.5 py-2.5 text-xs font-medium text-white hover:bg-blue-800"
-                  >
-                    <Mail className="h-3.5 w-3.5" />
-                    Email Login
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onOpenEmailLogin('setup')}
-                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
-                  >
-                    <KeyRound className="h-3.5 w-3.5 text-blue-700" />
-                    Set Password
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenEmailLogin('signin')}
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-3.5 py-2.5 text-xs font-medium text-white hover:bg-blue-800"
+                >
+                  <Mail className="h-3.5 w-3.5" />
+                  Email &amp; Password Login
+                </button>
               )}
               <button
                 type="button"
@@ -1057,7 +1065,7 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
                   </button>
                 </div>
 
-                {user.email && (
+                {user.email && user.authSource === 'firebase' && (
                   <div className="border-t border-slate-100 pt-2">
                     <button
                       type="button"
@@ -1068,7 +1076,7 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
                       className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-700 hover:underline"
                     >
                       <KeyRound className="h-3 w-3" />
-                      {hasPasswordProvider(user)
+                      {hasPasswordProvider(auth.currentUser)
                         ? 'Change account password'
                         : 'Set a password for email login'}
                     </button>
@@ -1110,7 +1118,7 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
                           >
                             {savingPassword
                               ? 'Saving...'
-                              : hasPasswordProvider(user)
+                              : hasPasswordProvider(auth.currentUser)
                                 ? 'Update Password'
                                 : 'Set Password'}
                           </button>
@@ -1322,6 +1330,7 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
           onRestored={onBackupRestored}
         />
       )}
+      </div>
     </div>
   );
 };

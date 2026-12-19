@@ -1,6 +1,5 @@
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
-  createUserWithEmailAndPassword,
   EmailAuthProvider,
   getAuth,
   GoogleAuthProvider,
@@ -13,21 +12,74 @@ import {
   type User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-
-export const DEFAULT_LOGIN_EMAIL = 'orders.rahulfoam@gmail.com';
+import type { SessionUser } from '../types/ledger';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 export const googleAuthProvider = new GoogleAuthProvider();
 
-export const signInWithGoogle = () => signInWithPopup(auth, googleAuthProvider);
+// In-memory session token for administrator-created accounts (never persisted to localStorage/sessionStorage)
+let managedToken: string | null = null;
+let managedUser: SessionUser | null = null;
+const managedListeners = new Set<(user: SessionUser | null) => void>();
+
+function notifyManagedListeners() {
+  for (const listener of managedListeners) {
+    listener(managedUser);
+  }
+}
+
+export function setManagedSession(token: string, user: SessionUser): void {
+  managedToken = token;
+  managedUser = user;
+  notifyManagedListeners();
+}
+
+export function getManagedSessionUser(): SessionUser | null {
+  return managedUser;
+}
+
+export function clearManagedSession(): void {
+  if (managedToken !== null || managedUser !== null) {
+    managedToken = null;
+    managedUser = null;
+    notifyManagedListeners();
+  }
+}
+
+export function subscribeManagedSession(listener: (user: SessionUser | null) => void): () => void {
+  managedListeners.add(listener);
+  return () => {
+    managedListeners.delete(listener);
+  };
+}
+
+export function toSessionUser(fbUser: User): SessionUser {
+  return {
+    uid: fbUser.uid,
+    email: fbUser.email ?? '',
+    displayName: fbUser.displayName || fbUser.email?.split('@')[0] || 'User',
+    authSource: 'firebase',
+  };
+}
+
+export const signInWithGoogle = async () => {
+  clearManagedSession();
+  return signInWithPopup(auth, googleAuthProvider);
+};
+
 export const signInWithEmail = (email: string, password: string) =>
   signInWithEmailAndPassword(auth, email.trim(), password);
-export const signUpWithEmail = (email: string, password: string) =>
-  createUserWithEmailAndPassword(auth, email.trim(), password);
+
 export const sendPasswordReset = (email: string) =>
   sendPasswordResetEmail(auth, email.trim());
-export const logOut = () => signOut(auth);
+
+export const logOut = async () => {
+  clearManagedSession();
+  if (auth.currentUser) {
+    await signOut(auth);
+  }
+};
 
 export function hasPasswordProvider(user: User | null): boolean {
   if (!user) return false;
@@ -64,17 +116,15 @@ export function formatFirebaseAuthError(err: unknown): string {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
-      return 'Incorrect email or password. If you have not set a password yet, switch to "Set Password" or use "Forgot / Set Password via Email".';
-    case 'auth/email-already-in-use':
-      return 'An account for this email already exists. Switch to "Sign In" or send a password setup/reset email.';
+      return 'Invalid email or password. Contact your administrator if you need account access or a password reset.';
     case 'auth/weak-password':
       return 'Password is too weak. Please choose at least 8 characters.';
     case 'auth/too-many-requests':
       return 'Too many attempts. Please wait a few minutes and try again.';
     case 'auth/operation-not-allowed':
-      return 'Email/Password sign-in is not enabled in Firebase Authentication yet. Enable the Email/Password provider in Firebase Console → Authentication → Sign-in method.';
+      return 'Email/Password sign-in is not enabled in Firebase Authentication yet.';
     case 'auth/requires-recent-login':
-      return 'For your security, please sign out and sign in again before setting or changing your password.';
+      return 'For your security, please sign out and sign in again before changing your password.';
     case 'auth/provider-already-linked':
       return 'A password is already linked to this account. Use Change Password instead.';
     case 'auth/popup-closed-by-user':
@@ -87,14 +137,18 @@ export function formatFirebaseAuthError(err: unknown): string {
 }
 
 export async function authFetch(input: string, init: RequestInit = {}): Promise<Response> {
-  await auth.authStateReady();
-  const user = auth.currentUser;
-  if (!user) {
-    throw new Error('Sign in before syncing with Cloud SQL.');
-  }
-  const token = await user.getIdToken();
   const headers = new Headers(init.headers);
-  headers.set('Authorization', `Bearer ${token}`);
+  if (managedToken) {
+    headers.set('Authorization', `Bearer ${managedToken}`);
+  } else {
+    await auth.authStateReady();
+    const user = auth.currentUser;
+    if (!user) {
+      throw new Error('Sign in before syncing with Cloud SQL.');
+    }
+    const token = await user.getIdToken();
+    headers.set('Authorization', `Bearer ${token}`);
+  }
   if (typeof init.body === 'string' && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }

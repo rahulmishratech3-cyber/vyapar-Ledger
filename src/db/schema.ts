@@ -1,4 +1,5 @@
 import {
+  boolean,
   doublePrecision,
   integer,
   pgTable,
@@ -14,6 +15,19 @@ export const users = pgTable('users', {
   email: text('email').notNull(),
   displayName: text('display_name').default('').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const appUsers = pgTable('app_users', {
+  id: text('id').primaryKey(),
+  email: text('email').notNull().unique(),
+  displayName: text('display_name').default('').notNull(),
+  role: text('role').default('staff').notNull(),
+  passwordHash: text('password_hash').notNull(),
+  workspaceId: text('workspace_id'),
+  isActive: boolean('is_active').default(true).notNull(),
+  createdBy: text('created_by').default('').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const workspaces = pgTable('workspaces', {

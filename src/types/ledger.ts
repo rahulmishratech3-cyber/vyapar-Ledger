@@ -294,6 +294,28 @@ export interface SyncWorkspaceInfo {
   memberCount: number;
 }
 
+export type AppUserRole = 'admin' | 'staff' | 'viewer';
+
+export interface SessionUser {
+  uid: string;
+  email: string;
+  displayName: string;
+  authSource: 'firebase' | 'managed';
+  role?: AppUserRole;
+  isAdmin?: boolean;
+}
+
+export interface AdminUserRecord {
+  id: string;
+  email: string;
+  displayName: string;
+  role: AppUserRole;
+  source: 'managed' | 'firebase';
+  isActive: boolean;
+  workspaceId: string | null;
+  createdAt: string;
+}
+
 export interface SyncPayloadRequest {
   workspaceId?: string;
   lastSyncedAt: string | null;

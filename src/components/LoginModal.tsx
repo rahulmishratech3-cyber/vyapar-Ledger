@@ -9,13 +9,13 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import {
-  DEFAULT_LOGIN_EMAIL,
   formatFirebaseAuthError,
   sendPasswordReset,
+  setManagedSession,
   signInWithEmail,
   signInWithGoogle,
-  signUpWithEmail,
 } from '../lib/firebase';
+import type { SessionUser } from '../types/ledger';
 
 export type AuthMode = 'signin' | 'setup';
 
@@ -30,82 +30,70 @@ interface LoginModalProps {
 
 export const LoginModal: React.FC<LoginModalProps> = ({
   variant = 'modal',
-  initialEmail = DEFAULT_LOGIN_EMAIL,
-  initialMode = 'signin',
+  initialEmail = '',
   onClose,
   onContinueOffline,
   onSuccess,
 }) => {
-  const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState(initialEmail);
   const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
-  const [emailAlreadyExists, setEmailAlreadyExists] = useState(false);
 
   const isScreen = variant === 'screen';
-
-  const switchMode = (next: AuthMode) => {
-    setMode(next);
-    setPassword('');
-    setConfirmPassword('');
-    setError(null);
-    setInfo(null);
-    setEmailAlreadyExists(false);
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setInfo(null);
-    setEmailAlreadyExists(false);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
       setError('Please enter a valid email address.');
       return;
     }
-
-    if (mode === 'setup') {
-      if (password.length < 8) {
-        setError('Password must be at least 8 characters long.');
-        return;
-      }
-      if (password !== confirmPassword) {
-        setError('Passwords do not match.');
-        return;
-      }
-    } else if (!password) {
+    if (!password) {
       setError('Please enter your password.');
       return;
     }
 
     setSubmitting(true);
     try {
-      if (mode === 'setup') {
-        await signUpWithEmail(trimmedEmail, password);
+      // First check administrator-managed email/password accounts on the server
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: trimmedEmail, password }),
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as { token: string; user: SessionUser };
+        setManagedSession(data.token, data.user);
         setPassword('');
-        setConfirmPassword('');
-        onSuccess(`Password set and signed in as ${trimmedEmail}. Syncing ledger...`);
+        onSuccess(`Signed in as ${data.user.email}. Syncing ledger...`);
         onClose?.();
-      } else {
+        return;
+      }
+
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        tryExternalAuth?: boolean;
+      };
+
+      if (res.status === 404 && body.tryExternalAuth) {
+        // Fall back to Firebase email/password authentication if not a managed account
         await signInWithEmail(trimmedEmail, password);
         setPassword('');
         onSuccess(`Signed in as ${trimmedEmail}. Syncing ledger...`);
         onClose?.();
+        return;
       }
+
+      setError(body.error || 'Invalid email or password.');
     } catch (err) {
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as { code?: unknown }).code ?? '')
-          : '';
-      if (code === 'auth/email-already-in-use') {
-        setEmailAlreadyExists(true);
-      }
       setError(formatFirebaseAuthError(err));
     } finally {
       setSubmitting(false);
@@ -117,14 +105,14 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     setInfo(null);
     const trimmedEmail = email.trim();
     if (!trimmedEmail || !trimmedEmail.includes('@')) {
-      setError('Enter your email address first to receive a password setup/reset link.');
+      setError('Enter your email address first to receive a password reset link.');
       return;
     }
     setSendingReset(true);
     try {
       await sendPasswordReset(trimmedEmail);
       setInfo(
-        `Password setup/reset link sent to ${trimmedEmail}. Check your inbox (and spam folder) to set your password, then sign in here.`,
+        `If ${trimmedEmail} uses email sign-in, a password reset link has been sent. For administrator-created accounts, contact your administrator to reset your password.`,
       );
     } catch (err) {
       setError(formatFirebaseAuthError(err));
@@ -149,9 +137,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   };
 
   const authForm = (
-    <div className={isScreen ? 'w-full' : 'w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden'}>
+    <div
+      className={
+        isScreen
+          ? 'w-full'
+          : 'w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-lg overflow-hidden'
+      }
+    >
       {/* Header */}
-      <div className={`flex items-start justify-between ${isScreen ? 'px-0 pt-0 pb-5' : 'border-b border-slate-200 px-6 py-4'}`}>
+      <div
+        className={`flex items-start justify-between ${
+          isScreen ? 'px-0 pt-0 pb-5' : 'border-b border-slate-200 px-6 py-4'
+        }`}
+      >
         <div className="flex items-center gap-2.5">
           {!isScreen && <BrandLogo variant="icon" className="h-9 w-9" />}
           <div>
@@ -163,16 +161,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   : 'text-sm font-semibold text-slate-900'
               }
             >
-              {isScreen
-                ? mode === 'setup'
-                  ? 'Set your password'
-                  : 'Sign in to N3Rah Ledger'
-                : 'Sign in to N3Rah Ledger'}
+              Sign in to N3Rah Ledger
             </h2>
             <p className={`${isScreen ? 'mt-1 text-xs' : 'text-[11px]'} text-slate-500`}>
-              {mode === 'setup'
-                ? 'Create an email & password login to access your GST ledger.'
-                : 'Sign in with email & password or continue with Google.'}
+              Use your assigned email &amp; password or continue with Google.
             </p>
           </div>
         </div>
@@ -188,58 +180,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
         )}
       </div>
 
-      {/* Mode Switch */}
-      <div className={isScreen ? 'pb-4' : 'px-6 pt-4'}>
-        <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100/80 p-1 text-xs font-medium">
-          <button
-            type="button"
-            onClick={() => switchMode('signin')}
-            className={`rounded-md py-2 transition-colors ${
-              mode === 'signin'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => switchMode('setup')}
-            className={`rounded-md py-2 transition-colors ${
-              mode === 'setup'
-                ? 'bg-white text-slate-900 shadow-sm'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            Set / Create Password
-          </button>
-        </div>
-      </div>
-
       {/* Form Body */}
-      <form onSubmit={handleSubmit} className={`space-y-4 text-xs ${isScreen ? '' : 'px-6 py-4'}`}>
+      <form onSubmit={handleSubmit} className={`space-y-4 text-xs ${isScreen ? '' : 'px-6 py-5'}`}>
         {error && (
-          <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-[11px] text-red-800 space-y-2">
-            <p>{error}</p>
-            {emailAlreadyExists && (
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={sendingReset}
-                  onClick={() => void handlePasswordReset()}
-                  className="rounded border border-red-300 bg-white px-2.5 py-1 font-medium text-red-800 hover:bg-red-100 disabled:opacity-50"
-                >
-                  {sendingReset ? 'Sending...' : 'Send Password Setup Email'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => switchMode('signin')}
-                  className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Switch to Sign In
-                </button>
-              </div>
-            )}
+          <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-[11px] text-red-800">
+            {error}
           </div>
         )}
 
@@ -262,36 +207,25 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder={DEFAULT_LOGIN_EMAIL}
+              placeholder="name@company.com"
               className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
             />
           </div>
-          {email.trim().toLowerCase() !== DEFAULT_LOGIN_EMAIL && (
-            <button
-              type="button"
-              onClick={() => setEmail(DEFAULT_LOGIN_EMAIL)}
-              className="mt-1 text-[11px] font-medium text-blue-700 hover:underline"
-            >
-              Use {DEFAULT_LOGIN_EMAIL}
-            </button>
-          )}
         </div>
 
         <div>
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="login-password" className="block font-medium text-slate-700">
-              {mode === 'setup' ? 'New Password (min 8 chars)' : 'Password'}
+              Password
             </label>
-            {mode === 'signin' && (
-              <button
-                type="button"
-                disabled={sendingReset}
-                onClick={() => void handlePasswordReset()}
-                className="text-[11px] font-medium text-blue-700 hover:underline disabled:opacity-50"
-              >
-                {sendingReset ? 'Sending...' : 'Forgot / Set password via email'}
-              </button>
-            )}
+            <button
+              type="button"
+              disabled={sendingReset}
+              onClick={() => void handlePasswordReset()}
+              className="text-[11px] font-medium text-blue-700 hover:underline disabled:opacity-50"
+            >
+              {sendingReset ? 'Sending...' : 'Forgot password?'}
+            </button>
           </div>
           <div className="relative mt-1.5">
             <KeyRound className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
@@ -299,10 +233,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               id="login-password"
               type={showPassword ? 'text' : 'password'}
               required
-              autoComplete={mode === 'setup' ? 'new-password' : 'current-password'}
+              autoComplete="current-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === 'setup' ? 'Choose a strong password' : 'Enter your password'}
+              placeholder="Enter your password"
               className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-10 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
             />
             <button
@@ -316,43 +250,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           </div>
         </div>
 
-        {mode === 'setup' && (
-          <div>
-            <label htmlFor="login-confirm-password" className="block font-medium text-slate-700">
-              Confirm New Password
-            </label>
-            <input
-              id="login-confirm-password"
-              type={showPassword ? 'text' : 'password'}
-              required
-              autoComplete="new-password"
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              placeholder="Re-enter your password"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-700/15"
-            />
-            <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
-              Creates your password-protected login for{' '}
-              <span className="font-mono font-medium text-slate-700">
-                {email.trim() || DEFAULT_LOGIN_EMAIL}
-              </span>
-              . If this email already uses Google sign-in, click &ldquo;Continue with Google&rdquo; below and set a password in Sync &amp; Settings.
-            </p>
-          </div>
-        )}
-
         <button
           type="submit"
           disabled={submitting}
           className="w-full rounded-lg bg-blue-700 px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-blue-800 disabled:opacity-50"
         >
-          {submitting
-            ? mode === 'setup'
-              ? 'Setting password...'
-              : 'Signing in...'
-            : mode === 'setup'
-              ? 'Set Password & Sign In'
-              : 'Sign In with Email'}
+          {submitting ? 'Signing in...' : 'Sign In with Email'}
         </button>
 
         <div className="relative py-1">
@@ -391,8 +294,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           Continue with Google
         </button>
 
+        <p className="pt-1 text-center text-[11px] text-slate-500">
+          Need an account or password? Contact your administrator.
+        </p>
+
         {isScreen && onContinueOffline && (
-          <div className="pt-2 text-center">
+          <div className="pt-1 text-center">
             <button
               type="button"
               onClick={onContinueOffline}
@@ -448,8 +355,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             </div>
 
             <div className="mt-10 border-t border-slate-800 pt-4 text-[11px] text-slate-400">
-              Authorized account:{' '}
-              <span className="font-mono text-slate-200">{DEFAULT_LOGIN_EMAIL}</span>
+              Accounts are managed by your organization administrator.
             </div>
           </div>
 

@@ -1,6 +1,14 @@
 import 'dotenv/config';
 import express, { type NextFunction, type Request, type Response } from 'express';
-import { requireAuth, type AuthRequest } from './middleware/auth.ts';
+import { requireAdmin, requireAuth, type AuthRequest } from './middleware/auth.ts';
+import {
+  authenticateManagedUser,
+  createManagedUser,
+  deleteManagedUser,
+  isUserAdmin,
+  listAdminUsers,
+  updateManagedUser,
+} from './db/adminUsers.ts';
 import {
   joinWorkspaceByInviteCode,
   syncWorkspaceDelta,
@@ -9,6 +17,7 @@ import {
 import {
   exportWorkspaceBackup,
   exportWorkspaceSqlDump,
+  formatRestoreDbError,
   previewExternalPostgresBackup,
   pushWorkspaceToExternalPostgres,
   restoreFromExternalPostgres,
@@ -22,10 +31,158 @@ import type {
 
 const app = express();
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '25mb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true });
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    if (!email.trim() || !password) {
+      res.status(400).json({ error: 'Please enter your email and password.' });
+      return;
+    }
+    const result = await authenticateManagedUser(email, password);
+    if (result.status === 'not_managed') {
+      res.status(404).json({ error: 'Invalid email or password.', tryExternalAuth: true });
+      return;
+    }
+    if (result.status === 'invalid') {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ token: result.token, user: result.user });
+  } catch (error) {
+    console.error('Managed login failed:', error);
+    res.status(500).json({ error: 'Unable to sign in right now.' });
+  }
+});
+
+app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const uid = req.user!.uid;
+    const email = req.user!.email ?? '';
+    const name = req.user!.name ?? email.split('@')[0] ?? 'User';
+    const isAdmin = await isUserAdmin(uid, email);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      uid,
+      email,
+      displayName: name,
+      role: req.user!.role ?? (isAdmin ? 'admin' : 'staff'),
+      isAdmin,
+      authSource: req.user!.authSource,
+    });
+  } catch (error) {
+    console.error('Failed to read current user:', error);
+    res.status(500).json({ error: 'Unable to verify account details.' });
+  }
+});
+
+app.get('/api/admin/users', requireAuth, requireAdmin, async (_req, res) => {
+  try {
+    const usersList = await listAdminUsers();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ users: usersList });
+  } catch (error) {
+    console.error('Failed to list users:', error);
+    res.status(500).json({ error: 'Unable to load users.' });
+  }
+});
+
+app.post('/api/admin/users', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const email = typeof req.body?.email === 'string' ? req.body.email : '';
+    const displayName = typeof req.body?.displayName === 'string' ? req.body.displayName : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const role = typeof req.body?.role === 'string' ? req.body.role : 'staff';
+    const workspaceId =
+      typeof req.body?.workspaceId === 'string' && req.body.workspaceId.trim()
+        ? req.body.workspaceId.trim()
+        : undefined;
+
+    const created = await createManagedUser(
+      {
+        uid: req.user!.uid,
+        email: req.user!.email ?? '',
+        name: req.user!.name ?? req.user!.email?.split('@')[0] ?? 'Admin',
+      },
+      { email, displayName, password, role, workspaceId },
+    );
+    res.status(201).json({ user: created });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : '';
+    if (
+      msg.startsWith('INVALID_EMAIL:') ||
+      msg.startsWith('INVALID_PASSWORD:') ||
+      msg.startsWith('EMAIL_EXISTS:')
+    ) {
+      res.status(msg.startsWith('EMAIL_EXISTS:') ? 409 : 400).json({
+        error: msg.slice(msg.indexOf(':') + 1),
+      });
+      return;
+    }
+    console.error('Failed to create user:', error);
+    res.status(500).json({ error: 'Unable to create user.' });
+  }
+});
+
+app.patch('/api/admin/users/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const userId = String(req.params['id'] ?? '').trim();
+    if (!userId) {
+      res.status(400).json({ error: 'User ID is required.' });
+      return;
+    }
+    const updated = await updateManagedUser(req.user!.uid, userId, {
+      displayName: typeof req.body?.displayName === 'string' ? req.body.displayName : undefined,
+      role: typeof req.body?.role === 'string' ? req.body.role : undefined,
+      password: typeof req.body?.password === 'string' ? req.body.password : undefined,
+      isActive: typeof req.body?.isActive === 'boolean' ? req.body.isActive : undefined,
+    });
+    res.json({ user: updated });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : '';
+    if (
+      msg.startsWith('USER_NOT_FOUND:') ||
+      msg.startsWith('INVALID_PASSWORD:') ||
+      msg.startsWith('CANNOT_DISABLE_SELF:') ||
+      msg.startsWith('CANNOT_DEMOTE_SELF:')
+    ) {
+      res.status(msg.startsWith('USER_NOT_FOUND:') ? 404 : 400).json({
+        error: msg.slice(msg.indexOf(':') + 1),
+      });
+      return;
+    }
+    console.error('Failed to update user:', error);
+    res.status(500).json({ error: 'Unable to update user.' });
+  }
+});
+
+app.delete('/api/admin/users/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+  try {
+    const userId = String(req.params['id'] ?? '').trim();
+    if (!userId) {
+      res.status(400).json({ error: 'User ID is required.' });
+      return;
+    }
+    await deleteManagedUser(req.user!.uid, userId);
+    res.json({ ok: true });
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : '';
+    if (msg.startsWith('USER_NOT_FOUND:') || msg.startsWith('CANNOT_DELETE_SELF:')) {
+      res.status(msg.startsWith('USER_NOT_FOUND:') ? 404 : 400).json({
+        error: msg.slice(msg.indexOf(':') + 1),
+      });
+      return;
+    }
+    console.error('Failed to delete user:', error);
+    res.status(500).json({ error: 'Unable to delete user.' });
+  }
 });
 
 app.get('/api/workspaces', requireAuth, async (req: AuthRequest, res) => {
@@ -154,7 +311,7 @@ app.post('/api/backup/restore', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
     console.error('Backup restore failed:', error);
-    res.status(500).json({ error: 'Failed to restore backup into PostgreSQL.' });
+    res.status(500).json({ error: formatRestoreDbError(error) });
   }
 });
 

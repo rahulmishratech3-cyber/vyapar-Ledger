@@ -51,12 +51,26 @@ function toNullableDate(value: unknown): Date | null {
 }
 
 function toStr(value: unknown, fallback = ''): string {
-  return typeof value === 'string' ? value : value === null || value === undefined ? fallback : String(value);
+  const raw =
+    typeof value === 'string'
+      ? value
+      : value === null || value === undefined
+        ? fallback
+        : String(value);
+  return raw.replace(/\u0000/g, '');
 }
 
 function toNum(value: unknown, fallback = 0): number {
   const n = Number(value);
   return Number.isFinite(n) ? n : fallback;
+}
+
+const PG_INT4_MAX = 2_147_483_647;
+
+function toSafeVersion(value: unknown): number {
+  const n = Math.trunc(toNum(value, 1));
+  if (n < 1) return 1;
+  return n > PG_INT4_MAX ? PG_INT4_MAX : n;
 }
 
 export async function upsertUserAndEnsureWorkspace(
@@ -73,47 +87,53 @@ export async function upsertUserAndEnsureWorkspace(
         set: { email, displayName },
       });
 
-    const existingMemberships = await db
-      .select({
-        workspaceId: workspaceMembers.workspaceId,
-        role: workspaceMembers.role,
-        name: workspaces.name,
-        inviteCode: workspaces.inviteCode,
-      })
-      .from(workspaceMembers)
-      .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
-      .where(eq(workspaceMembers.userUid, uid))
-      .orderBy(asc(workspaces.createdAt), asc(workspaces.id));
+    const createdOrExisting = await db.transaction(async (tx) => {
+      // Serialize first-login workspace creation per user UID to prevent duplicate workspaces
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${uid}))`);
 
-    if (existingMemberships.length === 0) {
+      const existingMemberships = await tx
+        .select({
+          workspaceId: workspaceMembers.workspaceId,
+          role: workspaceMembers.role,
+          name: workspaces.name,
+          inviteCode: workspaces.inviteCode,
+        })
+        .from(workspaceMembers)
+        .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
+        .where(eq(workspaceMembers.userUid, uid))
+        .orderBy(asc(workspaces.createdAt), asc(workspaces.id));
+
+      if (existingMemberships.length > 0) {
+        return existingMemberships;
+      }
+
       const workspaceId = crypto.randomUUID();
       const inviteCode = generateInviteCode();
       const workspaceName = displayName ? `${displayName}'s Ledger` : 'Primary Business Ledger';
 
-      await db.transaction(async (tx) => {
-        await tx.insert(workspaces).values({
-          id: workspaceId,
-          name: workspaceName,
-          ownerUid: uid,
-          inviteCode,
-        });
-        await tx.insert(workspaceMembers).values({
-          workspaceId,
-          userUid: uid,
-          role: 'owner',
-        });
+      await tx.insert(workspaces).values({
+        id: workspaceId,
+        name: workspaceName,
+        ownerUid: uid,
+        inviteCode,
+      });
+      await tx.insert(workspaceMembers).values({
+        workspaceId,
+        userUid: uid,
+        role: 'owner',
       });
 
       return [
         {
-          id: workspaceId,
+          workspaceId,
+          role: 'owner',
           name: workspaceName,
           inviteCode,
-          role: 'owner',
-          memberCount: 1,
         },
       ];
-    }
+    });
+
+    const existingMemberships = createdOrExisting;
 
     const result: SyncWorkspaceInfo[] = [];
     for (const m of existingMemberships) {
@@ -232,7 +252,7 @@ export async function syncWorkspaceDelta(
 
         const incomingUpdatedAt = toDate(p['updatedAt'], serverTime);
         const deletedAt = toNullableDate(p['deletedAt']);
-        const version = Math.max(1, Math.trunc(toNum(p['version'], 1)));
+        const version = toSafeVersion(p['version']);
 
         const shouldApply = async (
           existingRow: { workspaceId: string; updatedAt: Date } | undefined,
@@ -244,14 +264,25 @@ export async function syncWorkspaceDelta(
 
         switch (mut.table) {
           case 'business_profiles': {
+            let targetProfileId = id;
             const existing = await tx
               .select({ workspaceId: businessProfiles.workspaceId, updatedAt: businessProfiles.updatedAt })
               .from(businessProfiles)
-              .where(eq(businessProfiles.id, id));
-            if (!(await shouldApply(existing[0]))) break;
+              .where(eq(businessProfiles.id, targetProfileId));
+            if (existing[0] && existing[0].workspaceId !== workspaceId) {
+              // Remap legacy shared profile ID to a workspace-scoped ID so no account loses its profile
+              targetProfileId = `profile-${workspaceId}`;
+              const scopedExisting = await tx
+                .select({ workspaceId: businessProfiles.workspaceId, updatedAt: businessProfiles.updatedAt })
+                .from(businessProfiles)
+                .where(eq(businessProfiles.id, targetProfileId));
+              if (!(await shouldApply(scopedExisting[0]))) break;
+            } else if (!(await shouldApply(existing[0]))) {
+              break;
+            }
 
             const row = {
-              id,
+              id: targetProfileId,
               workspaceId,
               legalName: toStr(p['legalName'], 'My Business'),
               tradeName: toStr(p['tradeName']),

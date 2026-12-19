@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import tls from 'tls';
+import { fileURLToPath } from 'url';
 
 const MAX_CA_CERT_BYTES = 64 * 1024;
 
@@ -64,6 +65,14 @@ export function normalizeCaCert(raw?: string): string | undefined {
   return value;
 }
 
+const MODULE_DIR = (() => {
+  try {
+    return path.dirname(fileURLToPath(import.meta.url));
+  } catch {
+    return process.cwd();
+  }
+})();
+
 function isSupabaseHost(connectionUrl?: string): boolean {
   if (!connectionUrl) return false;
   try {
@@ -71,18 +80,41 @@ function isSupabaseHost(connectionUrl?: string): boolean {
     return (
       host.endsWith('.supabase.co') ||
       host.endsWith('.supabase.com') ||
+      host.endsWith('.supabase.in') ||
+      host.endsWith('.supabase.net') ||
       host === 'supabase.co' ||
-      host === 'supabase.com'
+      host === 'supabase.com' ||
+      host === 'supabase.in' ||
+      host === 'supabase.net'
     );
   } catch {
     return false;
   }
 }
 
+function readFirstExistingFile(candidates: string[]): string | undefined {
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const resolved = path.resolve(candidate);
+    if (seen.has(resolved)) continue;
+    seen.add(resolved);
+    try {
+      if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+        const content = fs.readFileSync(resolved, 'utf8').trim();
+        if (content) return content;
+      }
+    } catch {
+      // Ignore unreadable optional cert path and continue
+    }
+  }
+  return undefined;
+}
+
 /**
  * Loads the configured CA certificate from env var or an optional local certificate file.
  * Checks DATABASE_SSL_CA, DATABASE_SSL_CA_PATH, and (for Supabase hosts) the bundled
- * verified public Root CA at ./certs/prod-ca-2021.crt or ./prod-ca-2021.crt.
+ * verified public Root CA at ./certs/prod-ca-2021.crt or ./prod-ca-2021.crt (resolved
+ * from both process.cwd() and the module directory so bundled API routes always find it).
  */
 export function loadConfiguredCaCert(connectionUrl?: string): string | undefined {
   const inlineEnv = process.env['DATABASE_SSL_CA']?.trim();
@@ -92,32 +124,26 @@ export function loadConfiguredCaCert(connectionUrl?: string): string | undefined
 
   const explicitPath = process.env['DATABASE_SSL_CA_PATH']?.trim();
   if (explicitPath) {
-    const resolved = path.resolve(process.cwd(), explicitPath);
-    try {
-      if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
-        const content = fs.readFileSync(resolved, 'utf8').trim();
-        if (content) return content;
-      }
-    } catch {
-      // Ignore unreadable optional cert path
-    }
+    const found = readFirstExistingFile([
+      path.resolve(process.cwd(), explicitPath),
+      path.resolve(MODULE_DIR, explicitPath),
+      path.resolve(MODULE_DIR, '..', explicitPath),
+      path.resolve(MODULE_DIR, '..', '..', explicitPath),
+    ]);
+    if (found) return found;
   }
 
   if (isSupabaseHost(connectionUrl)) {
-    const supabaseCertPaths = [
+    const found = readFirstExistingFile([
       path.resolve(process.cwd(), 'certs', 'prod-ca-2021.crt'),
       path.resolve(process.cwd(), 'prod-ca-2021.crt'),
-    ];
-    for (const certPath of supabaseCertPaths) {
-      try {
-        if (fs.existsSync(certPath) && fs.statSync(certPath).isFile()) {
-          const content = fs.readFileSync(certPath, 'utf8').trim();
-          if (content) return content;
-        }
-      } catch {
-        // Ignore unreadable optional cert path and continue
-      }
-    }
+      path.resolve(MODULE_DIR, 'certs', 'prod-ca-2021.crt'),
+      path.resolve(MODULE_DIR, '..', 'certs', 'prod-ca-2021.crt'),
+      path.resolve(MODULE_DIR, '..', '..', 'certs', 'prod-ca-2021.crt'),
+      path.resolve(MODULE_DIR, '..', 'prod-ca-2021.crt'),
+      path.resolve(MODULE_DIR, '..', '..', 'prod-ca-2021.crt'),
+    ]);
+    if (found) return found;
   }
 
   return undefined;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   Bell,
   ClipboardList,
@@ -19,7 +19,15 @@ import {
   X,
 } from 'lucide-react';
 import { BrandLogo } from './components/BrandLogo';
-import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase';
+import {
+  auth,
+  authFetch,
+  getManagedSessionUser,
+  logOut,
+  signInWithGoogle,
+  subscribeManagedSession,
+  toSessionUser,
+} from './lib/firebase';
 import {
   adjustItemStock,
   applyCloudSyncResponse,
@@ -72,6 +80,7 @@ import type {
   OrderStatus,
   PurchaseBill,
   SalesOrder,
+  SessionUser,
   SyncPayloadResponse,
   SyncWorkspaceInfo,
 } from './types/ledger';
@@ -107,7 +116,8 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<LocalLedgerSnapshot | null>(null);
   const [initError, setInitError] = useState<string | null>(null);
 
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<SessionUser | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const [offlineMode, setOfflineMode] = useState(false);
   const [workspaces, setWorkspaces] = useState<SyncWorkspaceInfo[]>([]);
@@ -150,7 +160,7 @@ export default function App() {
   const pendingAutoSyncRef = useRef(false);
   const autoSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoSyncCooldownUntilRef = useRef(0);
-  const userRef = useRef<User | null>(null);
+  const userRef = useRef<SessionUser | null>(null);
   const workspacesRef = useRef<SyncWorkspaceInfo[]>([]);
   const snapshotRef = useRef<LocalLedgerSnapshot | null>(null);
   const lastAutoSyncedUserIdRef = useRef<string | null>(null);
@@ -225,22 +235,58 @@ export default function App() {
     }
   }, []);
 
+  const fetchCurrentRole = useCallback(async () => {
+    try {
+      const res = await authFetch('/api/auth/me');
+      if (!res.ok) return;
+      const data = (await res.json()) as { isAdmin?: boolean };
+      setIsAdmin(Boolean(data.isAdmin));
+    } catch {
+      // Leave current role unchanged when offline
+    }
+  }, []);
+
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
-      userRef.current = u;
-      setUser(u);
+    const applyActiveUser = (next: SessionUser | null) => {
+      userRef.current = next;
+      setUser(next);
       setAuthChecked(true);
-      if (u) {
+      if (next) {
+        setIsAdmin(Boolean(next.isAdmin));
         setOfflineMode(false);
         void fetchWorkspaces();
+        void fetchCurrentRole();
       } else {
+        setIsAdmin(false);
         workspacesRef.current = [];
         setWorkspaces([]);
         lastAutoSyncedUserIdRef.current = null;
       }
+    };
+
+    const unsubFb = onAuthStateChanged(auth, (fbUser) => {
+      const managed = getManagedSessionUser();
+      if (managed) {
+        applyActiveUser(managed);
+        return;
+      }
+      applyActiveUser(fbUser ? toSessionUser(fbUser) : null);
     });
-    return unsub;
-  }, [fetchWorkspaces]);
+
+    const unsubManaged = subscribeManagedSession((managed) => {
+      if (managed) {
+        applyActiveUser(managed);
+      } else {
+        const fbUser = auth.currentUser;
+        applyActiveUser(fbUser ? toSessionUser(fbUser) : null);
+      }
+    });
+
+    return () => {
+      unsubFb();
+      unsubManaged();
+    };
+  }, [fetchCurrentRole, fetchWorkspaces]);
 
   const handleSignIn = async () => {
     try {
@@ -320,9 +366,11 @@ export default function App() {
           );
         }
       } catch (err) {
-        autoSyncCooldownUntilRef.current = Date.now() + 15_000;
-        if (!opts?.silent) {
-          showToast(err instanceof Error ? err.message : 'Sync failed.', 'error');
+        const msg = err instanceof Error ? err.message : 'Sync failed.';
+        const wasCooldownExpired = Date.now() >= autoSyncCooldownUntilRef.current;
+        autoSyncCooldownUntilRef.current = Date.now() + 60_000;
+        if (!opts?.silent || wasCooldownExpired) {
+          showToast(`Cloud sync failed: ${msg}`, 'error');
         }
       } finally {
         syncInFlightRef.current = false;
@@ -844,6 +892,7 @@ export default function App() {
             <SettingsSyncView
               profile={snapshot.profile}
               user={user}
+              isAdmin={isAdmin}
               workspaces={workspaces}
               activeWorkspaceId={snapshot.activeWorkspaceId}
               pendingSyncCount={snapshot.pendingSyncCount}
