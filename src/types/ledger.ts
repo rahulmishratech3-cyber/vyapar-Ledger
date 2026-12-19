@@ -72,6 +72,8 @@ export interface BusinessProfile extends SyncMeta {
   upiId: string;
   logoDataUrl: string;
   watermarkText: string;
+  signatureDataUrl?: string;
+  paymentQrDataUrl?: string;
 }
 
 export interface Customer extends SyncMeta {
@@ -84,6 +86,10 @@ export interface Customer extends SyncMeta {
   email: string;
   phone: string;
   billingAddress: string;
+  addressLine?: string;
+  city?: string;
+  district?: string;
+  pinCode?: string;
   creditLimit: number;
 }
 
@@ -176,6 +182,11 @@ export interface Invoice extends SyncMeta {
   ewayBillNumber: string;
   vehicleNumber: string;
   sourceOrderId: string | null;
+  isReverseCharge?: boolean;
+  irn?: string;
+  ackNo?: string;
+  ackDate?: string;
+  einvoiceQrDataUrl?: string;
   items?: InvoiceItem[];
 }
 

@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { Plus, Trash2, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Plus, Trash2, Upload, X } from 'lucide-react';
 import { newUuid } from '../local/sqliteDb';
+import { getInvoiceRule46Meta, saveInvoiceRule46Meta } from '../utils/gstRule46Meta';
 import {
   computeLineTax,
   formatINR,
@@ -115,6 +116,18 @@ export const LineEditorModal: React.FC<LineEditorModalProps> = ({
   const [freightGstRate, setFreightGstRate] = useState<number>(
     initialInvoice?.freightGstRate ?? 18,
   );
+  const initialRule46 = useMemo(
+    () => getInvoiceRule46Meta(initialInvoice ?? undefined),
+    [initialInvoice],
+  );
+  const [isReverseCharge, setIsReverseCharge] = useState<boolean>(initialRule46.isReverseCharge);
+  const [irn, setIrn] = useState<string>(initialRule46.irn);
+  const [ackNo, setAckNo] = useState<string>(initialRule46.ackNo);
+  const [ackDate, setAckDate] = useState<string>(initialRule46.ackDate);
+  const [einvoiceQrDataUrl, setEinvoiceQrDataUrl] = useState<string>(
+    initialRule46.einvoiceQrDataUrl,
+  );
+  const einvQrInputRef = useRef<HTMLInputElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -273,9 +286,17 @@ export const LineEditorModal: React.FC<LineEditorModalProps> = ({
     setSaving(true);
     try {
       if (mode === 'invoice' && onSaveInvoice) {
+        const invoiceId = initialInvoice?.id || newUuid();
+        saveInvoiceRule46Meta(invoiceId, {
+          isReverseCharge,
+          irn,
+          ackNo,
+          ackDate,
+          einvoiceQrDataUrl,
+        });
         await onSaveInvoice(
           {
-            id: initialInvoice?.id,
+            id: invoiceId,
             invoiceNumber: docNumber.trim(),
             customerId,
             invoiceDate: docDate,
@@ -469,6 +490,110 @@ export const LineEditorModal: React.FC<LineEditorModalProps> = ({
               </>
             )}
           </div>
+
+          {mode === 'invoice' && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-800">
+                  <input
+                    type="checkbox"
+                    checked={isReverseCharge}
+                    onChange={(e) => setIsReverseCharge(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
+                  />
+                  <span>Reverse Charge Applicable (Prints &ldquo;Reverse Charge: {isReverseCharge ? 'Yes' : 'No'}&rdquo;)</span>
+                </label>
+                <span className="text-[11px] text-slate-500">
+                  Optional e-invoice fields below print only when filled
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="lg:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-700">
+                    IRN (Optional E-Invoice)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    placeholder="64-character Invoice Reference Number"
+                    value={irn}
+                    onChange={(e) => setIrn(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700">
+                    Ack. No. (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    placeholder="Acknowledgement number"
+                    value={ackNo}
+                    onChange={(e) => setAckNo(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-700">
+                    Ack. Date (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={ackDate}
+                    onChange={(e) => setAckDate(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] text-slate-900 focus:border-blue-700 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <input
+                  ref={einvQrInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file || file.size > 2 * 1024 * 1024) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      if (typeof reader.result === 'string') {
+                        setEinvoiceQrDataUrl(reader.result);
+                      }
+                    };
+                    reader.readAsDataURL(file);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => einvQrInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Upload className="h-3 w-3 text-blue-700" />
+                  {einvoiceQrDataUrl ? 'Replace E-Invoice QR' : 'Upload E-Invoice QR (Optional)'}
+                </button>
+                {einvoiceQrDataUrl && (
+                  <>
+                    <img
+                      src={einvoiceQrDataUrl}
+                      alt="E-Invoice QR"
+                      className="h-10 w-10 rounded border border-slate-200 bg-white object-contain p-0.5"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setEinvoiceQrDataUrl('')}
+                      className="text-[11px] text-red-700 hover:underline"
+                    >
+                      Remove QR
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
 
           {catalog.length === 0 && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">

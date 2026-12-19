@@ -2,6 +2,15 @@ import { GState, jsPDF } from 'jspdf';
 import QRCode from 'qrcode';
 import { buildBankQrPayload } from '../components/BankQrCode';
 import { round2, type BusinessProfile, type Customer, type Invoice } from '../types/ledger';
+import {
+  formatGstRatePct,
+  formatRecipientAddressLines,
+  getInvoiceRule46Meta,
+  getProfilePaymentQr,
+  getProfileSignature,
+  getUniformItemGstRate,
+  resolvePaymentTermsText,
+} from './gstRule46Meta';
 
 export const INVOICE_COPY_LABELS = [
   'ORIGINAL FOR RECIPIENT',
@@ -76,15 +85,19 @@ function formatPdfNum(amount: number): string {
   }).format(amount || 0);
 }
 
-async function rasterizeImageToPng(dataUrl: string): Promise<string | null> {
+async function rasterizeImageToPng(
+  dataUrl: string,
+  maxSize = 200,
+  fillWhite = false,
+): Promise<string | null> {
   if (!dataUrl) return null;
-  if (dataUrl.startsWith('data:image/png')) return dataUrl;
+  if (!fillWhite && dataUrl.startsWith('data:image/png')) return dataUrl;
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
-        const size = 200;
+        const size = maxSize;
         const scale = Math.min(size / (img.width || size), size / (img.height || size));
         const w = Math.max(1, Math.round((img.width || size) * scale));
         const h = Math.max(1, Math.round((img.height || size) * scale));
@@ -95,6 +108,10 @@ async function rasterizeImageToPng(dataUrl: string): Promise<string | null> {
         if (!ctx) {
           resolve(null);
           return;
+        }
+        if (fillWhite) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
         }
         ctx.drawImage(img, 0, 0, w, h);
         resolve(canvas.toDataURL('image/png'));
@@ -194,16 +211,39 @@ function renderInvoiceCopyPages(
     showWatermark: boolean;
     logoPng: string | null;
     qrPng: string | null;
+    isUploadedQr?: boolean;
+    signaturePng: string | null;
+    einvoiceQrPng: string | null;
   },
 ): void {
-  const { invoice, profile, customer, copyLabel, showWatermark, logoPng, qrPng } = opts;
+  const {
+    invoice,
+    profile,
+    customer,
+    copyLabel,
+    showWatermark,
+    logoPng,
+    qrPng,
+    isUploadedQr = false,
+    signaturePng,
+    einvoiceQrPng,
+  } = opts;
   const pageW = 210;
-  const pageH = 297;
   const margin = 14; // 4mm inside the 10mm A4 border frame
   const contentW = pageW - margin * 2; // 182mm
   const balanceDue = round2(Math.max(0, invoice.grandTotal - invoice.amountPaid));
   const hasBankInfo = Boolean(
-    profile.bankName || profile.bankAccountNumber || profile.bankIfsc || profile.upiId,
+    profile.bankName || profile.bankAccountNumber || profile.bankIfsc || profile.upiId || qrPng,
+  );
+  const rule46 = getInvoiceRule46Meta(invoice);
+  const uniformGstRate = getUniformItemGstRate(invoice);
+  const recipientAddressLines = formatRecipientAddressLines(
+    customer,
+    invoice.placeOfSupplyName,
+    invoice.placeOfSupplyCode,
+  );
+  const hasEinvoiceDetails = Boolean(
+    rule46.irn || rule46.ackNo || rule46.ackDate || einvoiceQrPng,
   );
 
   drawA4FrameAndWatermark(doc, {
@@ -284,15 +324,85 @@ function renderInvoiceCopyPages(
     headerStartY + 19.8,
     { align: 'right' },
   );
-  doc.text(`Status: ${invoice.status}`, pageW - margin, headerStartY + 23.5, { align: 'right' });
+  doc.setFont('helvetica', 'bold');
+  doc.text(
+    `Reverse Charge: ${rule46.isReverseCharge ? 'Yes' : 'No'}`,
+    pageW - margin,
+    headerStartY + 23.5,
+    { align: 'right' },
+  );
+  doc.setFont('helvetica', 'normal');
 
   y = Math.max(leftY + 4, headerStartY + 26);
   doc.setDrawColor(203, 213, 225);
   doc.line(margin, y, pageW - margin, y);
   y += 3.5;
 
-  // Billed To & Place of Supply box
-  const partyBoxH = 21;
+  // Optional E-Invoice Details bar (shown only if filled)
+  if (hasEinvoiceDetails) {
+    const textMaxW = einvoiceQrPng ? contentW - 28 : contentW - 7;
+    const irnLines = rule46.irn
+      ? (doc.splitTextToSize(`IRN: ${rule46.irn}`, textMaxW) as string[])
+      : [];
+    const ackLineParts: string[] = [];
+    if (rule46.ackNo) ackLineParts.push(`Ack. No.: ${rule46.ackNo}`);
+    if (rule46.ackDate) ackLineParts.push(`Ack. Date: ${rule46.ackDate}`);
+    const ackText = ackLineParts.join('   |   ');
+    const eInvTextH = 6 + irnLines.length * 3.3 + (ackText ? 3.8 : 0);
+    const eInvBoxH = Math.max(einvoiceQrPng ? 20 : 11, eInvTextH + 1.5);
+
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(margin, y, contentW, eInvBoxH, 1.2, 1.2, 'FD');
+
+    let ey = y + 4.2;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('E-INVOICE DETAILS', margin + 3.5, ey);
+    ey += 3.6;
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(30, 41, 59);
+    irnLines.slice(0, 2).forEach((ln) => {
+      doc.text(ln, margin + 3.5, ey);
+      ey += 3.3;
+    });
+    if (ackText) {
+      doc.text(ackText, margin + 3.5, ey);
+    }
+
+    if (einvoiceQrPng) {
+      const qrSize = 15;
+      const qrX = pageW - margin - qrSize - 3;
+      const qrY = y + (eInvBoxH - qrSize - 2.5) / 2;
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(226, 232, 240);
+      doc.rect(qrX - 0.8, qrY - 0.8, qrSize + 1.6, qrSize + 1.6, 'FD');
+      try {
+        doc.addImage(einvoiceQrPng, 'PNG', qrX, qrY, qrSize, qrSize);
+      } catch {
+        // Ignore optional e-invoice QR failure
+      }
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(5.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text('E-INVOICE QR', qrX + qrSize / 2, qrY + qrSize + 2.8, { align: 'center' });
+    }
+
+    y += eInvBoxH + 2.5;
+  }
+
+  // Billed To & Place of Supply box (dynamic height for multi-line Rule 46 address)
+  const wrappedRecipientLines: string[] = [];
+  for (const line of recipientAddressLines) {
+    const wrapped = doc.splitTextToSize(line, 102) as string[];
+    wrapped.forEach((w) => wrappedRecipientLines.push(w));
+  }
+  const displayAddrLines = wrappedRecipientLines.slice(0, 5);
+  const addrLineGap = 3.5;
+  const partyBoxH = Math.max(21, 14.5 + displayAddrLines.length * addrLineGap + 1.2);
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(226, 232, 240);
   doc.roundedRect(margin, y, contentW, partyBoxH, 1.5, 1.5, 'FD');
@@ -315,18 +425,18 @@ function renderInvoiceCopyPages(
   );
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.8);
+  doc.setFontSize(7.4);
   doc.setTextColor(71, 85, 105);
-  const custAddr = (customer?.billingAddress || '').trim();
-  const custAddrWrapped = doc.splitTextToSize(custAddr, 95) as string[];
-  if (custAddrWrapped[0]) {
-    doc.text(custAddrWrapped[0], margin + 3.5, y + 13.5);
-  }
+  let recY = y + 13;
+  displayAddrLines.forEach((ln) => {
+    doc.text(ln, margin + 3.5, recY);
+    recY += addrLineGap;
+  });
   doc.setTextColor(30, 41, 59);
   doc.text(
     `GSTIN: ${invoice.customerGstin || 'Unregistered (B2C)'}`,
     margin + 3.5,
-    y + 18,
+    recY + 0.6,
   );
   doc.text(
     `Supply: ${invoice.taxMode === 'INTRA_STATE' ? 'Intra-State (CGST + SGST)' : 'Inter-State (IGST)'}`,
@@ -381,11 +491,17 @@ function renderInvoiceCopyPages(
   // Line Items Table (182mm total width)
   const isIntra = invoice.taxMode === 'INTRA_STATE';
   const colWidths = isIntra
-    ? [8, 54, 16, 17, 20, 22, 13, 13, 19] // sums to 182mm
-    : [8, 60, 17, 18, 21, 22, 15, 21]; // sums to 182mm
+    ? [7, 46, 15, 16, 18, 22, 19.5, 19.5, 19] // sums to 182mm
+    : [7, 56, 16, 17, 20, 23, 22, 21]; // sums to 182mm
+  const cgstHeader =
+    uniformGstRate !== null ? `CGST ${formatGstRatePct(uniformGstRate / 2)}` : 'CGST';
+  const sgstHeader =
+    uniformGstRate !== null ? `SGST ${formatGstRatePct(uniformGstRate / 2)}` : 'SGST';
+  const igstHeader =
+    uniformGstRate !== null ? `IGST ${formatGstRatePct(uniformGstRate)}` : 'IGST';
   const headers = isIntra
-    ? ['#', 'Item & Description', 'HSN', 'Qty', 'Rate', 'Taxable', 'CGST', 'SGST', 'Total']
-    : ['#', 'Item & Description', 'HSN', 'Qty', 'Rate', 'Taxable', 'IGST', 'Total'];
+    ? ['#', 'Item & Description', 'HSN', 'Qty', 'Rate', 'Taxable', cgstHeader, sgstHeader, 'Total']
+    : ['#', 'Item & Description', 'HSN', 'Qty', 'Rate', 'Taxable', igstHeader, 'Total'];
 
   const drawColumnVerticals = (topY: number, bottomY: number) => {
     doc.setDrawColor(203, 213, 225);
@@ -425,7 +541,10 @@ function renderInvoiceCopyPages(
   items.forEach((item, idx) => {
     const titleLines = doc.splitTextToSize(item.itemName, colWidths[1] - 3) as string[];
     const subLabel = `SKU: ${item.sku} | GST ${item.gstRate}%${item.discountPct > 0 ? ` | Disc ${item.discountPct}%` : ''}`;
-    const rowH = Math.max(9.5, titleLines.length * 3.6 + 5.2);
+    const rowH = Math.max(
+      uniformGstRate === null ? 10.5 : 9.5,
+      titleLines.length * 3.6 + 5.2,
+    );
 
     if (y + rowH > fullPageTableEndY) {
       if (y > tableBodyStartY) {
@@ -481,22 +600,61 @@ function renderInvoiceCopyPages(
     xPos += colWidths[5];
 
     if (isIntra) {
-      doc.text(formatPdfNum(item.cgstAmount), xPos + colWidths[6] - 1.5, y + 4.5, {
-        align: 'right',
-      });
+      if (uniformGstRate === null) {
+        doc.setFontSize(6.2);
+        doc.setTextColor(100, 116, 139);
+        doc.text(formatGstRatePct(item.gstRate / 2), xPos + colWidths[6] - 1.5, y + 3.4, {
+          align: 'right',
+        });
+        doc.setFontSize(7.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(formatPdfNum(item.cgstAmount), xPos + colWidths[6] - 1.5, y + 7.2, {
+          align: 'right',
+        });
+      } else {
+        doc.text(formatPdfNum(item.cgstAmount), xPos + colWidths[6] - 1.5, y + 4.5, {
+          align: 'right',
+        });
+      }
       xPos += colWidths[6];
-      doc.text(formatPdfNum(item.sgstAmount), xPos + colWidths[7] - 1.5, y + 4.5, {
-        align: 'right',
-      });
+      if (uniformGstRate === null) {
+        doc.setFontSize(6.2);
+        doc.setTextColor(100, 116, 139);
+        doc.text(formatGstRatePct(item.gstRate / 2), xPos + colWidths[7] - 1.5, y + 3.4, {
+          align: 'right',
+        });
+        doc.setFontSize(7.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(formatPdfNum(item.sgstAmount), xPos + colWidths[7] - 1.5, y + 7.2, {
+          align: 'right',
+        });
+      } else {
+        doc.text(formatPdfNum(item.sgstAmount), xPos + colWidths[7] - 1.5, y + 4.5, {
+          align: 'right',
+        });
+      }
       xPos += colWidths[7];
       doc.setFont('helvetica', 'bold');
       doc.text(formatPdfNum(item.lineTotal), xPos + colWidths[8] - 1.5, y + 4.5, {
         align: 'right',
       });
     } else {
-      doc.text(formatPdfNum(item.igstAmount), xPos + colWidths[6] - 1.5, y + 4.5, {
-        align: 'right',
-      });
+      if (uniformGstRate === null) {
+        doc.setFontSize(6.2);
+        doc.setTextColor(100, 116, 139);
+        doc.text(formatGstRatePct(item.gstRate), xPos + colWidths[6] - 1.5, y + 3.4, {
+          align: 'right',
+        });
+        doc.setFontSize(7.5);
+        doc.setTextColor(30, 41, 59);
+        doc.text(formatPdfNum(item.igstAmount), xPos + colWidths[6] - 1.5, y + 7.2, {
+          align: 'right',
+        });
+      } else {
+        doc.text(formatPdfNum(item.igstAmount), xPos + colWidths[6] - 1.5, y + 4.5, {
+          align: 'right',
+        });
+      }
       xPos += colWidths[6];
       doc.setFont('helvetica', 'bold');
       doc.text(formatPdfNum(item.lineTotal), xPos + colWidths[7] - 1.5, y + 4.5, {
@@ -512,16 +670,33 @@ function renderInvoiceCopyPages(
   drawColumnVerticals(tableBodyStartY, stretchedEndY);
 
   // HSN Summary + Totals Block (anchored on A4 page)
-  const hsnMap = new Map<string, { hsn: string; rate: number; taxable: number; tax: number }>();
+  const hsnMap = new Map<
+    string,
+    {
+      hsn: string;
+      rate: number;
+      taxable: number;
+      cgst: number;
+      sgst: number;
+      igst: number;
+      tax: number;
+    }
+  >();
   for (const item of items) {
     const key = `${item.hsnSac}__${item.gstRate}`;
     const existing = hsnMap.get(key) ?? {
       hsn: item.hsnSac,
       rate: item.gstRate,
       taxable: 0,
+      cgst: 0,
+      sgst: 0,
+      igst: 0,
       tax: 0,
     };
     existing.taxable = round2(existing.taxable + item.taxableValue);
+    existing.cgst = round2(existing.cgst + item.cgstAmount);
+    existing.sgst = round2(existing.sgst + item.sgstAmount);
+    existing.igst = round2(existing.igst + item.igstAmount);
     existing.tax = round2(existing.tax + item.cgstAmount + item.sgstAmount + item.igstAmount);
     hsnMap.set(key, existing);
   }
@@ -529,16 +704,22 @@ function renderInvoiceCopyPages(
     const freightRate = invoice.freightGstRate ?? 18;
     const freightTaxable = round2(invoice.freightCharges || 0);
     const freightTax = round2((freightTaxable * freightRate) / 100);
+    const freightCgst = isIntra ? round2(freightTax / 2) : 0;
+    const freightSgst = isIntra ? round2(freightTax - freightCgst) : 0;
+    const freightIgst = isIntra ? 0 : freightTax;
     hsnMap.set(`9965__${freightRate}`, {
       hsn: '9965 (Freight)',
       rate: freightRate,
       taxable: freightTaxable,
+      cgst: freightCgst,
+      sgst: freightSgst,
+      igst: freightIgst,
       tax: freightTax,
     });
   }
   const hsnRows = Array.from(hsnMap.values());
 
-  const leftBlockW = 100;
+  const leftBlockW = 112;
   const rightBlockX = margin + leftBlockW + 6;
   const rightBlockW = contentW - leftBlockW - 6;
 
@@ -550,15 +731,21 @@ function renderInvoiceCopyPages(
   doc.text('HSN / SAC Tax Summary', margin, leftBlockY + 3);
   leftBlockY += 5;
 
-  const hsnCols = [24, 16, 30, 30];
+  const hsnCols = isIntra
+    ? [20, 18, 12, 16, 12, 16, 18] // sums to 112mm
+    : [26, 26, 16, 22, 22]; // sums to 112mm
+  const hsnHeaders = isIntra
+    ? ['HSN/SAC', 'Taxable', 'CGST %', 'CGST', 'SGST %', 'SGST', 'Total Tax']
+    : ['HSN/SAC', 'Taxable', 'IGST %', 'IGST', 'Total Tax'];
+
   doc.setFillColor(248, 250, 252);
   doc.setDrawColor(203, 213, 225);
   doc.rect(margin, leftBlockY, leftBlockW, 6, 'FD');
-  doc.setFontSize(7.2);
+  doc.setFontSize(6.4);
   let hx = margin;
-  ['HSN/SAC', 'GST %', 'Taxable', 'Total Tax'].forEach((h, i) => {
+  hsnHeaders.forEach((h, i) => {
     if (i > 0) doc.line(hx, leftBlockY, hx, leftBlockY + 6);
-    doc.text(h, i === 0 ? hx + 1.5 : hx + hsnCols[i] - 1.5, leftBlockY + 4.1, {
+    doc.text(h, i === 0 ? hx + 1.2 : hx + hsnCols[i] - 1.2, leftBlockY + 4.1, {
       align: i === 0 ? 'left' : 'right',
     });
     hx += hsnCols[i];
@@ -566,31 +753,34 @@ function renderInvoiceCopyPages(
   leftBlockY += 6;
 
   doc.setFont('helvetica', 'normal');
+  doc.setFontSize(6.5);
   hsnRows.slice(0, 4).forEach((r) => {
     doc.rect(margin, leftBlockY, leftBlockW, 5.4, 'S');
-    const rx = margin;
-    doc.line(rx + hsnCols[0], leftBlockY, rx + hsnCols[0], leftBlockY + 5.4);
-    doc.line(rx + hsnCols[0] + hsnCols[1], leftBlockY, rx + hsnCols[0] + hsnCols[1], leftBlockY + 5.4);
-    doc.line(
-      rx + hsnCols[0] + hsnCols[1] + hsnCols[2],
-      leftBlockY,
-      rx + hsnCols[0] + hsnCols[1] + hsnCols[2],
-      leftBlockY + 5.4,
-    );
-    doc.text(r.hsn || '-', rx + 1.5, leftBlockY + 3.7);
-    doc.text(`${r.rate}%`, rx + hsnCols[0] + hsnCols[1] - 1.5, leftBlockY + 3.7, { align: 'right' });
-    doc.text(
-      formatPdfNum(r.taxable),
-      rx + hsnCols[0] + hsnCols[1] + hsnCols[2] - 1.5,
-      leftBlockY + 3.7,
-      { align: 'right' },
-    );
-    doc.text(
-      formatPdfNum(r.tax),
-      rx + hsnCols[0] + hsnCols[1] + hsnCols[2] + hsnCols[3] - 1.5,
-      leftBlockY + 3.7,
-      { align: 'right' },
-    );
+    const values = isIntra
+      ? [
+          r.hsn || '-',
+          formatPdfNum(r.taxable),
+          formatGstRatePct(r.rate / 2),
+          formatPdfNum(r.cgst),
+          formatGstRatePct(r.rate / 2),
+          formatPdfNum(r.sgst),
+          formatPdfNum(r.tax),
+        ]
+      : [
+          r.hsn || '-',
+          formatPdfNum(r.taxable),
+          formatGstRatePct(r.rate),
+          formatPdfNum(r.igst),
+          formatPdfNum(r.tax),
+        ];
+    let rx = margin;
+    values.forEach((val, i) => {
+      if (i > 0) doc.line(rx, leftBlockY, rx, leftBlockY + 5.4);
+      doc.text(val, i === 0 ? rx + 1.2 : rx + hsnCols[i] - 1.2, leftBlockY + 3.7, {
+        align: i === 0 ? 'left' : 'right',
+      });
+      rx += hsnCols[i];
+    });
     leftBlockY += 5.4;
   });
 
@@ -696,11 +886,15 @@ function renderInvoiceCopyPages(
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.5);
       doc.setTextColor(15, 23, 42);
-      doc.text('Scan & Pay', qrBoxX + 25.5, bankBoxTop + 9);
+      doc.text('Payment QR', qrBoxX + 25.5, bankBoxTop + 9);
       doc.setFont('helvetica', 'normal');
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.2);
       doc.setTextColor(100, 116, 139);
-      doc.text('Any UPI App', qrBoxX + 25.5, bankBoxTop + 13);
+      doc.text(
+        isUploadedQr ? 'BHIM UPI · Scan' : 'Scan & Pay (UPI)',
+        qrBoxX + 25.5,
+        bankBoxTop + 13,
+      );
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(7.2);
       doc.setTextColor(15, 23, 42);
@@ -723,7 +917,11 @@ function renderInvoiceCopyPages(
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.2);
   doc.setTextColor(71, 85, 105);
-  const termsText = invoice.notes || profile.termsNotes || '';
+  const termsText = resolvePaymentTermsText(
+    invoice.notes || profile.termsNotes || '',
+    invoice.invoiceDate,
+    invoice.dueDate,
+  );
   const termLines = doc.splitTextToSize(termsText, 110) as string[];
   termLines.slice(0, 4).forEach((line, i) => {
     doc.text(line, margin, footerTermsTop + 8.3 + i * 3.4);
@@ -733,6 +931,13 @@ function renderInvoiceCopyPages(
   doc.setFontSize(7.5);
   doc.setTextColor(100, 116, 139);
   doc.text(`For ${profile.legalName}`, pageW - margin, footerTermsTop + 5.5, { align: 'right' });
+  if (signaturePng) {
+    try {
+      doc.addImage(signaturePng, 'PNG', pageW - margin - 40, footerTermsTop + 6.5, 36, 10.5);
+    } catch {
+      // Keep blank signing space if signature image fails to decode
+    }
+  }
   doc.setDrawColor(148, 163, 184);
   doc.line(pageW - margin - 45, footerTermsTop + 17.5, pageW - margin, footerTermsTop + 17.5);
   doc.setFont('helvetica', 'bold');
@@ -766,9 +971,16 @@ export async function downloadInvoicePdf(options: {
 
   const balanceDue = round2(Math.max(0, invoice.grandTotal - invoice.amountPaid));
   const qrAmount = balanceDue > 0 ? balanceDue : invoice.grandTotal;
-  const [logoPng, qrPng] = await Promise.all([
+  const rule46 = getInvoiceRule46Meta(invoice);
+  const signatureDataUrl = getProfileSignature(profile);
+  const uploadedPaymentQr = getProfilePaymentQr(profile);
+  const [logoPng, qrPng, signaturePng, einvoiceQrPng] = await Promise.all([
     rasterizeImageToPng(profile.logoDataUrl),
-    buildQrPng(profile, qrAmount, invoice.invoiceNumber),
+    uploadedPaymentQr
+      ? rasterizeImageToPng(uploadedPaymentQr, 480, true)
+      : buildQrPng(profile, qrAmount, invoice.invoiceNumber),
+    rasterizeImageToPng(signatureDataUrl),
+    rasterizeImageToPng(rule46.einvoiceQrDataUrl, 480, true),
   ]);
 
   const copiesToRender: InvoiceCopyLabel[] =
@@ -786,6 +998,9 @@ export async function downloadInvoicePdf(options: {
       showWatermark,
       logoPng,
       qrPng,
+      isUploadedQr: Boolean(uploadedPaymentQr),
+      signaturePng,
+      einvoiceQrPng,
     });
   });
 

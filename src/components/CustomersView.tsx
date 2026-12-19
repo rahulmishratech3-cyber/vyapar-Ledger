@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { FileSpreadsheet, Pencil, Plus, Search, Truck, Users, X } from 'lucide-react';
+import { newUuid } from '../local/sqliteDb';
+import { getCustomerAddressMeta, saveCustomerAddressMeta } from '../utils/gstRule46Meta';
 import {
   formatINR,
   getStateName,
@@ -41,6 +43,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
+  const [addressLine, setAddressLine] = useState('');
+  const [city, setCity] = useState('');
+  const [district, setDistrict] = useState('');
+  const [pinCode, setPinCode] = useState('');
   const [creditLimit, setCreditLimit] = useState('0');
 
   const ledgerByCustomer = useMemo(() => {
@@ -106,15 +112,20 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     setName('');
     setCompanyName('');
     setGstin('');
-    setStateCode('27');
+    setStateCode('09');
     setEmail('');
     setPhone('');
     setAddress('');
+    setAddressLine('');
+    setCity('');
+    setDistrict('');
+    setPinCode('');
     setCreditLimit('0');
     setShowModal(true);
   };
 
   const openEdit = (c: Customer) => {
+    const addrMeta = getCustomerAddressMeta(c);
     setEditing(c);
     setName(c.name);
     setCompanyName(c.companyName);
@@ -123,6 +134,10 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
     setEmail(c.email);
     setPhone(c.phone);
     setAddress(c.billingAddress);
+    setAddressLine(addrMeta.addressLine);
+    setCity(addrMeta.city);
+    setDistrict(addrMeta.district);
+    setPinCode(addrMeta.pinCode);
     setCreditLimit(String(c.creditLimit));
     setShowModal(true);
   };
@@ -140,16 +155,44 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const customerId = editing?.id || newUuid();
+    const cleanAddrLine = addressLine.trim();
+    const cleanCity = city.trim();
+    const cleanDistrict = district.trim();
+    const cleanPin = pinCode.trim();
+    const stateName = getStateName(stateCode);
+
+    const composedLegacy =
+      address.trim() ||
+      [
+        cleanAddrLine,
+        cleanCity,
+        cleanDistrict && cleanDistrict.toLowerCase() !== cleanCity.toLowerCase()
+          ? cleanDistrict
+          : '',
+        stateName,
+        cleanPin,
+      ]
+        .filter(Boolean)
+        .join(', ');
+
+    saveCustomerAddressMeta(customerId, {
+      addressLine: cleanAddrLine,
+      city: cleanCity,
+      district: cleanDistrict,
+      pinCode: cleanPin,
+    });
+
     await onSaveCustomer({
-      id: editing?.id ?? '',
+      id: customerId,
       name: name.trim(),
       companyName: companyName.trim(),
       gstin: gstin.trim(),
       stateCode,
-      stateName: getStateName(stateCode),
+      stateName,
       email: email.trim(),
       phone: phone.trim(),
-      billingAddress: address.trim(),
+      billingAddress: composedLegacy,
       creditLimit: Number(creditLimit) || 0,
     });
     setShowModal(false);
@@ -391,14 +434,63 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                 </div>
               </div>
 
-              <div>
-                <label className="block font-medium text-slate-700">Billing Address</label>
-                <textarea
-                  rows={2}
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                />
+              <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50/60 p-3">
+                <div className="font-semibold text-slate-800">Recipient Address (GST Rule 46)</div>
+                <div>
+                  <label className="block font-medium text-slate-700">Address Line (Street / Building / Area)</label>
+                  <input
+                    type="text"
+                    placeholder="House/Plot No., Street, Locality"
+                    value={addressLine}
+                    onChange={(e) => setAddressLine(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block font-medium text-slate-700">City</label>
+                    <input
+                      type="text"
+                      placeholder="City / Town"
+                      value={city}
+                      onChange={(e) => setCity(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700">District</label>
+                    <input
+                      type="text"
+                      placeholder="District"
+                      value={district}
+                      onChange={(e) => setDistrict(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-slate-700">PIN Code</label>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      placeholder="6-digit PIN"
+                      value={pinCode}
+                      onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 font-mono text-xs text-slate-900"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-500">
+                    Full Billing Address (Legacy / Fallback)
+                  </label>
+                  <textarea
+                    rows={1}
+                    placeholder="Used only if structured fields above are left blank"
+                    value={address}
+                    onChange={(e) => setAddress(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-800"
+                  />
+                </div>
               </div>
 
               <div>

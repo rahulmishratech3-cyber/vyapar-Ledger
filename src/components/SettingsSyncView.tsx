@@ -8,9 +8,11 @@ import {
   Download,
   FileSpreadsheet,
   Image as ImageIcon,
+  KeyRound,
   Landmark,
   LogIn,
   LogOut,
+  Mail,
   QrCode,
   RefreshCw,
   Stamp,
@@ -20,6 +22,19 @@ import {
 } from 'lucide-react';
 import { BankQrCode } from './BankQrCode';
 import { DatabaseBackupModal } from './DatabaseBackupModal';
+import {
+  DEFAULT_LOGIN_EMAIL,
+  formatFirebaseAuthError,
+  hasPasswordProvider,
+  sendPasswordReset,
+  setOrUpdateAccountPassword,
+} from '../lib/firebase';
+import {
+  getProfilePaymentQr,
+  getProfileSignature,
+  saveProfilePaymentQr,
+  saveProfileSignature,
+} from '../utils/gstRule46Meta';
 import {
   getStateName,
   INDIAN_STATES,
@@ -39,6 +54,7 @@ interface SettingsSyncViewProps {
     p: Omit<BusinessProfile, 'updatedAt' | 'deletedAt' | 'version'>,
   ) => Promise<void>;
   onSignIn: () => Promise<void>;
+  onOpenEmailLogin?: (mode?: 'signin' | 'setup') => void;
   onSignOut: () => Promise<void>;
   onSyncNow: (workspaceId?: string) => Promise<void>;
   onSelectWorkspace: (workspaceId: string) => Promise<void>;
@@ -83,6 +99,42 @@ async function compressLogoFile(file: File): Promise<string> {
   });
 }
 
+async function compressQrFile(file: File): Promise<string> {
+  if (file.type === 'image/svg+xml') {
+    const text = await file.text();
+    return `data:image/svg+xml;utf8,${encodeURIComponent(text)}`;
+  }
+
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Unable to read QR code image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Invalid QR code image file.'));
+      img.onload = () => {
+        const maxDim = 600;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const w = Math.max(1, Math.round((img.width || maxDim) * scale));
+        const h = Math.max(1, Math.round((img.height || maxDim) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
   profile,
   user,
@@ -93,6 +145,7 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
   syncing,
   onSaveProfile,
   onSignIn,
+  onOpenEmailLogin,
   onSignOut,
   onSyncNow,
   onSelectWorkspace,
@@ -119,15 +172,28 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
   const [bankIfsc, setBankIfsc] = useState(profile.bankIfsc);
   const [bankBranch, setBankBranch] = useState(profile.bankBranch);
   const [upiId, setUpiId] = useState(profile.upiId);
+  const [paymentQrDataUrl, setPaymentQrDataUrl] = useState(() => getProfilePaymentQr(profile));
 
   const [logoDataUrl, setLogoDataUrl] = useState(profile.logoDataUrl);
   const [watermarkText, setWatermarkText] = useState(profile.watermarkText);
+  const [signatureDataUrl, setSignatureDataUrl] = useState(() => getProfileSignature(profile));
 
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingBank, setSavingBank] = useState(false);
   const [savingBranding, setSavingBranding] = useState(false);
   const [logoError, setLogoError] = useState<string | null>(null);
+  const [sigError, setSigError] = useState<string | null>(null);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [qrDirty, setQrDirty] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const sigInputRef = useRef<HTMLInputElement | null>(null);
+  const qrInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [showPasswordPanel, setShowPasswordPanel] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordMsg, setPasswordMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [inviteInput, setInviteInput] = useState('');
   const [joining, setJoining] = useState(false);
@@ -153,8 +219,11 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
     setBankIfsc(profile.bankIfsc);
     setBankBranch(profile.bankBranch);
     setUpiId(profile.upiId);
+    setPaymentQrDataUrl(getProfilePaymentQr(profile));
+    setQrDirty(false);
     setLogoDataUrl(profile.logoDataUrl);
     setWatermarkText(profile.watermarkText);
+    setSignatureDataUrl(getProfileSignature(profile));
   }, [profile]);
 
   const activeWs =
@@ -200,6 +269,8 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
     e.preventDefault();
     setSavingBank(true);
     try {
+      saveProfilePaymentQr(profile.id, paymentQrDataUrl);
+      setQrDirty(false);
       await onSaveProfile(buildCurrentPayload());
     } finally {
       setSavingBank(false);
@@ -210,6 +281,7 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
     e.preventDefault();
     setSavingBranding(true);
     try {
+      saveProfileSignature(profile.id, signatureDataUrl);
       await onSaveProfile(buildCurrentPayload());
     } finally {
       setSavingBranding(false);
@@ -231,6 +303,98 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
       setLogoError(err instanceof Error ? err.message : 'Unable to process logo image.');
     } finally {
       e.target.value = '';
+    }
+  };
+
+  const handleSignatureUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSigError(null);
+    if (file.size > 3 * 1024 * 1024) {
+      setSigError('Please choose a signature/stamp image smaller than 3 MB.');
+      return;
+    }
+    try {
+      const dataUrl = await compressLogoFile(file);
+      setSignatureDataUrl(dataUrl);
+    } catch (err) {
+      setSigError(err instanceof Error ? err.message : 'Unable to process signature image.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handlePaymentQrUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setQrError(null);
+    const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml']);
+    if (!allowedTypes.has(file.type)) {
+      setQrError('Please upload a PNG, JPG, WebP, or SVG image.');
+      e.target.value = '';
+      return;
+    }
+    if (file.size > 3 * 1024 * 1024) {
+      setQrError('Please choose a BHIM UPI QR image smaller than 3 MB.');
+      e.target.value = '';
+      return;
+    }
+    try {
+      const dataUrl = await compressQrFile(file);
+      setPaymentQrDataUrl(dataUrl);
+      setQrDirty(true);
+    } catch (err) {
+      setQrError(err instanceof Error ? err.message : 'Unable to process QR code image.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleAccountPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setPasswordMsg(null);
+    if (newPassword.length < 8) {
+      setPasswordMsg({ type: 'err', text: 'Password must be at least 8 characters long.' });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordMsg({ type: 'err', text: 'Passwords do not match.' });
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      const result = await setOrUpdateAccountPassword(user, newPassword);
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setPasswordMsg({
+        type: 'ok',
+        text:
+          result === 'linked'
+            ? `Password set for ${user.email}. You can now sign in with Email & Password or Google.`
+            : 'Account password updated successfully.',
+      });
+    } catch (err) {
+      setPasswordMsg({ type: 'err', text: formatFirebaseAuthError(err) });
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  const handleSendResetEmail = async () => {
+    if (!user?.email) return;
+    setPasswordMsg(null);
+    setSavingPassword(true);
+    try {
+      await sendPasswordReset(user.email);
+      setPasswordMsg({
+        type: 'ok',
+        text: `Password reset email sent to ${user.email}.`,
+      });
+    } catch (err) {
+      setPasswordMsg({ type: 'err', text: formatFirebaseAuthError(err) });
+    } finally {
+      setSavingPassword(false);
     }
   };
 
@@ -357,35 +521,91 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
                 </div>
               </div>
 
-              {/* Live Bank QR Preview */}
-              <div className="flex flex-col items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-4 text-center">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700 mb-2">
+              {/* Live Bank / Uploaded BHIM UPI QR Preview & Upload */}
+              <div className="flex flex-col items-center justify-center rounded-lg border border-slate-200 bg-slate-50 p-4 text-center space-y-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-700">
                   <QrCode className="h-3.5 w-3.5 text-blue-700" />
-                  Live Invoice QR Preview
+                  {paymentQrDataUrl ? 'Uploaded BHIM UPI QR' : 'Live Invoice QR Preview'}
                 </div>
-                {upiId.trim() || (bankAccountNumber.trim() && bankIfsc.trim()) || bankName.trim() ? (
+                {paymentQrDataUrl ? (
+                  <>
+                    <div className="rounded-lg border border-slate-200 bg-white p-2">
+                      <img
+                        src={paymentQrDataUrl}
+                        alt="Uploaded BHIM UPI QR Code"
+                        className="h-32 w-32 object-contain bg-white"
+                      />
+                    </div>
+                    <div className="text-[11px] font-medium text-emerald-700">
+                      BHIM UPI · Scan &amp; Pay
+                    </div>
+                    {qrDirty && (
+                      <div className="text-[10.5px] font-medium text-amber-700">
+                        Click Save Bank Details to apply
+                      </div>
+                    )}
+                  </>
+                ) : upiId.trim() ||
+                  (bankAccountNumber.trim() && bankIfsc.trim()) ||
+                  bankName.trim() ? (
                   <>
                     <div className="rounded-lg border border-slate-200 bg-white p-2">
                       <BankQrCode profile={qrPreviewProfile} size={112} />
                     </div>
-                    <div className="mt-2 font-medium text-slate-800 truncate max-w-full">
+                    <div className="font-medium text-slate-800 truncate max-w-full">
                       {bankName || 'UPI Merchant'}
                     </div>
                     {upiId ? (
-                      <div className="mt-0.5 font-mono text-[11px] text-slate-600 truncate max-w-full">
+                      <div className="font-mono text-[11px] text-slate-600 truncate max-w-full">
                         {upiId}
                       </div>
                     ) : (
-                      <div className="mt-0.5 font-mono text-[11px] text-slate-600 truncate max-w-full">
+                      <div className="font-mono text-[11px] text-slate-600 truncate max-w-full">
                         {bankAccountNumber} · {bankIfsc}
                       </div>
                     )}
                   </>
                 ) : (
-                  <div className="py-6 text-[11px] text-slate-400">
-                    Enter Bank A/C + IFSC or UPI ID to generate QR
+                  <div className="py-4 text-[11px] text-slate-400">
+                    Upload your BHIM UPI QR image or enter Bank A/C + IFSC / UPI ID
                   </div>
                 )}
+
+                <input
+                  ref={qrInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                  onChange={handlePaymentQrUpload}
+                  className="hidden"
+                />
+                <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => qrInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-800 hover:bg-slate-100"
+                  >
+                    <Upload className="h-3 w-3 text-blue-700" />
+                    {paymentQrDataUrl ? 'Replace QR' : 'Upload BHIM UPI QR'}
+                  </button>
+                  {paymentQrDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentQrDataUrl('');
+                        setQrDirty(true);
+                      }}
+                      title="Remove uploaded QR and use auto-generated QR"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[11px] text-slate-600 hover:bg-red-50 hover:text-red-600"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Remove
+                    </button>
+                  )}
+                </div>
+                {qrError && <p className="text-[11px] text-red-700">{qrError}</p>}
+                <p className="text-[10.5px] leading-snug text-slate-500">
+                  PNG/JPG/WebP up to 3 MB. Overrides the auto-generated QR on invoices &amp; PDFs.
+                </p>
               </div>
             </div>
 
@@ -552,13 +772,66 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
               </div>
             </div>
 
+            {/* Signature / Stamp Image Upload (GST Rule 46) */}
+            <div className="space-y-2.5 border-t border-slate-100 pt-4">
+              <label className="block font-medium text-slate-700">
+                Signature / Stamp Image (Authorized Signatory)
+              </label>
+              <div className="flex flex-wrap items-center gap-4">
+                <div className="flex h-20 w-44 shrink-0 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-slate-50 overflow-hidden px-2">
+                  {signatureDataUrl ? (
+                    <img
+                      src={signatureDataUrl}
+                      alt="Authorized Signature / Stamp"
+                      className="max-h-16 max-w-40 object-contain"
+                    />
+                  ) : (
+                    <span className="text-[11px] text-slate-400">Blank signing space</span>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <input
+                    ref={sigInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                    onChange={handleSignatureUpload}
+                    className="hidden"
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => sigInputRef.current?.click()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-50"
+                    >
+                      <Upload className="h-3.5 w-3.5 text-blue-700" />
+                      {signatureDataUrl ? 'Replace Signature / Stamp' : 'Upload Signature / Stamp'}
+                    </button>
+                    {signatureDataUrl && (
+                      <button
+                        type="button"
+                        onClick={() => setSignatureDataUrl('')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-slate-600 hover:bg-slate-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  {sigError && <p className="text-[11px] text-red-700">{sigError}</p>}
+                  <p className="text-[11px] text-slate-500">
+                    Shown above the &ldquo;Authorized Signatory&rdquo; line on printed &amp; PDF A4 tax invoices. Leave empty for a blank signing space.
+                  </p>
+                </div>
+              </div>
+            </div>
+
             <div className="flex justify-end border-t border-slate-100 pt-3">
               <button
                 type="submit"
                 disabled={savingBranding}
                 className="rounded-lg bg-blue-700 px-5 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
               >
-                {savingBranding ? 'Saving...' : 'Save Logo & Watermark'}
+                {savingBranding ? 'Saving...' : 'Save Logo, Watermark & Signature'}
               </button>
             </div>
           </form>
@@ -731,10 +1004,30 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
           </div>
 
           {!user ? (
-            <div className="space-y-3 pt-1">
+            <div className="space-y-2.5 pt-1">
               <p className="text-xs text-slate-600">
-                Sign in with Google to automatically sync your data across browsers and devices.
+                Sign in with <span className="font-mono text-slate-800">{DEFAULT_LOGIN_EMAIL}</span> (email &amp; password) or Google to sync your ledger across devices.
               </p>
+              {onOpenEmailLogin && (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    onClick={() => onOpenEmailLogin('signin')}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-3.5 py-2.5 text-xs font-medium text-white hover:bg-blue-800"
+                  >
+                    <Mail className="h-3.5 w-3.5" />
+                    Email Login
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onOpenEmailLogin('setup')}
+                    className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-blue-700" />
+                    Set Password
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={onSignIn}
@@ -746,21 +1039,94 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
             </div>
           ) : (
             <div className="space-y-4 pt-1 text-xs">
-              <div className="flex items-center justify-between rounded-lg border border-slate-200 px-3.5 py-2.5">
-                <div className="min-w-0">
-                  <div className="truncate font-medium text-slate-900">
-                    {user.displayName || user.email}
+              <div className="rounded-lg border border-slate-200 px-3.5 py-2.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate font-medium text-slate-900">
+                      {user.displayName || user.email}
+                    </div>
+                    <div className="truncate text-[11px] text-slate-500">{user.email}</div>
                   </div>
-                  <div className="truncate text-[11px] text-slate-500">{user.email}</div>
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 shrink-0"
+                  >
+                    <LogOut className="h-3 w-3" />
+                    Sign out
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={onSignOut}
-                  className="inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                >
-                  <LogOut className="h-3 w-3" />
-                  Sign out
-                </button>
+
+                {user.email && (
+                  <div className="border-t border-slate-100 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPasswordPanel((v) => !v);
+                        setPasswordMsg(null);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-700 hover:underline"
+                    >
+                      <KeyRound className="h-3 w-3" />
+                      {hasPasswordProvider(user)
+                        ? 'Change account password'
+                        : 'Set a password for email login'}
+                    </button>
+
+                    {showPasswordPanel && (
+                      <form onSubmit={handleAccountPasswordSubmit} className="mt-2.5 space-y-2">
+                        {passwordMsg && (
+                          <div
+                            className={`rounded-md border px-2.5 py-1.5 text-[11px] ${
+                              passwordMsg.type === 'ok'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                                : 'border-red-200 bg-red-50 text-red-700'
+                            }`}
+                          >
+                            {passwordMsg.text}
+                          </div>
+                        )}
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          placeholder="New password (min 8 characters)"
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-700 focus:outline-none"
+                        />
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          placeholder="Confirm new password"
+                          value={confirmNewPassword}
+                          onChange={(e) => setConfirmNewPassword(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-700 focus:outline-none"
+                        />
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="submit"
+                            disabled={savingPassword}
+                            className="rounded-lg bg-blue-700 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+                          >
+                            {savingPassword
+                              ? 'Saving...'
+                              : hasPasswordProvider(user)
+                                ? 'Update Password'
+                                : 'Set Password'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingPassword}
+                            onClick={() => void handleSendResetEmail()}
+                            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            Send Reset Email
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                )}
               </div>
 
               {workspaces.length > 0 && (

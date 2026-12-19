@@ -17,6 +17,15 @@ import {
   type InvoiceCopyLabel,
 } from '../utils/invoicePdf';
 import { formatINR, round2, type BusinessProfile, type Customer, type Invoice } from '../types/ledger';
+import {
+  formatGstRatePct,
+  formatRecipientAddressLines,
+  getInvoiceRule46Meta,
+  getProfilePaymentQr,
+  getProfileSignature,
+  getUniformItemGstRate,
+  resolvePaymentTermsText,
+} from '../utils/gstRule46Meta';
 
 interface InvoicePreviewModalProps {
   invoice: Invoice;
@@ -87,13 +96,44 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
 
   const balanceDue = round2(Math.max(0, invoice.grandTotal - invoice.amountPaid));
   const qrAmount = balanceDue > 0 ? balanceDue : invoice.grandTotal;
+  const uploadedPaymentQr = useMemo(() => getProfilePaymentQr(profile), [profile]);
   const hasBankInfo = Boolean(
-    profile.bankName || profile.bankAccountNumber || profile.bankIfsc || profile.upiId,
+    profile.bankName ||
+      profile.bankAccountNumber ||
+      profile.bankIfsc ||
+      profile.upiId ||
+      uploadedPaymentQr,
   );
   const watermarkLabel = (profile.watermarkText || '').trim();
 
   const visibleCopies: InvoiceCopyLabel[] =
     copySelection === 'ALL_4' ? [...INVOICE_COPY_LABELS] : [copySelection];
+
+  const rule46 = useMemo(() => getInvoiceRule46Meta(invoice), [invoice]);
+  const signatureDataUrl = useMemo(() => getProfileSignature(profile), [profile]);
+  const recipientAddressLines = useMemo(
+    () =>
+      formatRecipientAddressLines(
+        customer,
+        invoice.placeOfSupplyName,
+        invoice.placeOfSupplyCode,
+      ),
+    [customer, invoice.placeOfSupplyName, invoice.placeOfSupplyCode],
+  );
+  const uniformGstRate = useMemo(() => getUniformItemGstRate(invoice), [invoice]);
+  const resolvedTermsText = useMemo(
+    () =>
+      resolvePaymentTermsText(
+        invoice.notes || profile.termsNotes || '',
+        invoice.invoiceDate,
+        invoice.dueDate,
+      ),
+    [invoice.notes, profile.termsNotes, invoice.invoiceDate, invoice.dueDate],
+  );
+  const hasEinvoiceDetails = Boolean(
+    rule46.irn || rule46.ackNo || rule46.ackDate || rule46.einvoiceQrDataUrl,
+  );
+  const isIntra = invoice.taxMode === 'INTRA_STATE';
 
   const handleDownloadPdf = async (mode: 'single' | 'quad') => {
     setGeneratingPdf(mode);
@@ -119,6 +159,9 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="text-sm font-semibold text-slate-900">
               {invoice.invoiceNumber}
+            </span>
+            <span className="rounded border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
+              Status: {invoice.status}
             </span>
             <select
               value={copySelection}
@@ -290,10 +333,61 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                     </div>
                     <div>Date: {invoice.invoiceDate}</div>
                     <div>Due Date: {invoice.dueDate}</div>
-                    <div>Status: {invoice.status}</div>
+                    <div>
+                      Reverse Charge:{' '}
+                      <span className="font-semibold">
+                        {rule46.isReverseCharge ? 'Yes' : 'No'}
+                      </span>
+                    </div>
                   </div>
                 </div>
               </div>
+
+              {hasEinvoiceDetails && (
+                <div className="relative z-10 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-300 bg-slate-50/80 px-4 py-2.5 text-[11px]">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      E-Invoice Details
+                    </div>
+                    {rule46.irn && (
+                      <div className="break-all font-mono text-[10.5px] text-slate-800">
+                        <span className="font-sans font-semibold text-slate-600">IRN:</span>{' '}
+                        {rule46.irn}
+                      </div>
+                    )}
+                    {(rule46.ackNo || rule46.ackDate) && (
+                      <div className="flex flex-wrap gap-x-5 gap-y-0.5 font-mono text-[10.5px] text-slate-800">
+                        {rule46.ackNo && (
+                          <span>
+                            <span className="font-sans font-semibold text-slate-600">Ack. No.:</span>{' '}
+                            {rule46.ackNo}
+                          </span>
+                        )}
+                        {rule46.ackDate && (
+                          <span>
+                            <span className="font-sans font-semibold text-slate-600">
+                              Ack. Date:
+                            </span>{' '}
+                            {rule46.ackDate}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  {rule46.einvoiceQrDataUrl && (
+                    <div className="shrink-0 rounded border border-slate-200 bg-white p-1.5 text-center">
+                      <img
+                        src={rule46.einvoiceQrDataUrl}
+                        alt="E-Invoice QR"
+                        className="mx-auto h-16 w-16 object-contain"
+                      />
+                      <div className="mt-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-500">
+                        E-Invoice QR
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="relative z-10 grid grid-cols-1 gap-4 sm:grid-cols-2 rounded-lg border border-slate-200 p-4 bg-slate-50/60">
                 <div>
@@ -301,8 +395,12 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                   <div className="mt-1 text-sm font-semibold text-slate-900">
                     {invoice.customerName}
                   </div>
-                  {customer?.billingAddress && (
-                    <p className="mt-0.5 text-slate-600">{customer.billingAddress}</p>
+                  {recipientAddressLines.length > 0 && (
+                    <div className="mt-0.5 space-y-0.5 text-slate-600">
+                      {recipientAddressLines.map((line, lineIdx) => (
+                        <div key={lineIdx}>{line}</div>
+                      ))}
+                    </div>
                   )}
                   <p className="mt-1 font-mono text-slate-700">
                     GSTIN: {invoice.customerGstin || 'Unregistered (B2C)'}
@@ -368,13 +466,25 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                     <th className="border border-slate-300 px-2.5 py-2 text-right">Qty</th>
                     <th className="border border-slate-300 px-2.5 py-2 text-right">Rate</th>
                     <th className="border border-slate-300 px-2.5 py-2 text-right">Taxable</th>
-                    {invoice.taxMode === 'INTRA_STATE' ? (
+                    {isIntra ? (
                       <>
-                        <th className="border border-slate-300 px-2.5 py-2 text-right">CGST</th>
-                        <th className="border border-slate-300 px-2.5 py-2 text-right">SGST</th>
+                        <th className="border border-slate-300 px-2.5 py-2 text-right whitespace-nowrap">
+                          {uniformGstRate !== null
+                            ? `CGST ${formatGstRatePct(uniformGstRate / 2)}`
+                            : 'CGST'}
+                        </th>
+                        <th className="border border-slate-300 px-2.5 py-2 text-right whitespace-nowrap">
+                          {uniformGstRate !== null
+                            ? `SGST ${formatGstRatePct(uniformGstRate / 2)}`
+                            : 'SGST'}
+                        </th>
                       </>
                     ) : (
-                      <th className="border border-slate-300 px-2.5 py-2 text-right">IGST</th>
+                      <th className="border border-slate-300 px-2.5 py-2 text-right whitespace-nowrap">
+                        {uniformGstRate !== null
+                          ? `IGST ${formatGstRatePct(uniformGstRate)}`
+                          : 'IGST'}
+                      </th>
                     )}
                     <th className="border border-slate-300 px-2.5 py-2 text-right">Amount</th>
                   </tr>
@@ -402,18 +512,33 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                       <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">
                         {item.taxableValue.toFixed(2)}
                       </td>
-                      {invoice.taxMode === 'INTRA_STATE' ? (
+                      {isIntra ? (
                         <>
                           <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">
-                            {item.cgstAmount.toFixed(2)}
+                            {uniformGstRate === null && (
+                              <div className="text-[10px] text-slate-500">
+                                {formatGstRatePct(item.gstRate / 2)}
+                              </div>
+                            )}
+                            <div>{item.cgstAmount.toFixed(2)}</div>
                           </td>
                           <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">
-                            {item.sgstAmount.toFixed(2)}
+                            {uniformGstRate === null && (
+                              <div className="text-[10px] text-slate-500">
+                                {formatGstRatePct(item.gstRate / 2)}
+                              </div>
+                            )}
+                            <div>{item.sgstAmount.toFixed(2)}</div>
                           </td>
                         </>
                       ) : (
                         <td className="border border-slate-300 px-2.5 py-2 text-right font-mono tabular-nums">
-                          {item.igstAmount.toFixed(2)}
+                          {uniformGstRate === null && (
+                            <div className="text-[10px] text-slate-500">
+                              {formatGstRatePct(item.gstRate)}
+                            </div>
+                          )}
+                          <div>{item.igstAmount.toFixed(2)}</div>
                         </td>
                       )}
                       <td className="border border-slate-300 px-2.5 py-2 text-right font-mono font-semibold tabular-nums">
@@ -424,31 +549,79 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                 </tbody>
               </table>
 
-              <div className="relative z-10 grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <div className="relative z-10 grid grid-cols-1 gap-5 sm:grid-cols-[1.45fr_1fr]">
                 <div>
                   <div className="font-semibold text-slate-700">HSN / SAC Tax Summary</div>
-                  <table className="mt-2 w-full border-collapse border border-slate-300 text-[11px] bg-white/80">
+                  <table className="mt-2 w-full border-collapse border border-slate-300 text-[10.5px] bg-white/80">
                     <thead>
                       <tr className="bg-slate-50 text-slate-600">
-                        <th className="border border-slate-300 px-2 py-1 text-left">HSN/SAC</th>
-                        <th className="border border-slate-300 px-2 py-1 text-right">Rate</th>
-                        <th className="border border-slate-300 px-2 py-1 text-right">Taxable</th>
-                        <th className="border border-slate-300 px-2 py-1 text-right">Tax</th>
+                        <th className="border border-slate-300 px-1.5 py-1 text-left">HSN/SAC</th>
+                        <th className="border border-slate-300 px-1.5 py-1 text-right">Taxable</th>
+                        {isIntra ? (
+                          <>
+                            <th className="border border-slate-300 px-1.5 py-1 text-right whitespace-nowrap">
+                              CGST Rate
+                            </th>
+                            <th className="border border-slate-300 px-1.5 py-1 text-right whitespace-nowrap">
+                              CGST Amt
+                            </th>
+                            <th className="border border-slate-300 px-1.5 py-1 text-right whitespace-nowrap">
+                              SGST Rate
+                            </th>
+                            <th className="border border-slate-300 px-1.5 py-1 text-right whitespace-nowrap">
+                              SGST Amt
+                            </th>
+                          </>
+                        ) : (
+                          <>
+                            <th className="border border-slate-300 px-1.5 py-1 text-right whitespace-nowrap">
+                              IGST Rate
+                            </th>
+                            <th className="border border-slate-300 px-1.5 py-1 text-right whitespace-nowrap">
+                              IGST Amt
+                            </th>
+                          </>
+                        )}
+                        <th className="border border-slate-300 px-1.5 py-1 text-right whitespace-nowrap">
+                          Total Tax
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
                       {hsnSummary.map((row) => (
                         <tr key={`${row.hsn}-${row.rate}`}>
-                          <td className="border border-slate-300 px-2 py-1 font-mono">
+                          <td className="border border-slate-300 px-1.5 py-1 font-mono">
                             {row.hsn}
                           </td>
-                          <td className="border border-slate-300 px-2 py-1 text-right font-mono">
-                            {row.rate}%
-                          </td>
-                          <td className="border border-slate-300 px-2 py-1 text-right font-mono tabular-nums">
+                          <td className="border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums">
                             {row.taxable.toFixed(2)}
                           </td>
-                          <td className="border border-slate-300 px-2 py-1 text-right font-mono tabular-nums">
+                          {isIntra ? (
+                            <>
+                              <td className="border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums">
+                                {formatGstRatePct(row.rate / 2)}
+                              </td>
+                              <td className="border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums">
+                                {row.cgst.toFixed(2)}
+                              </td>
+                              <td className="border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums">
+                                {formatGstRatePct(row.rate / 2)}
+                              </td>
+                              <td className="border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums">
+                                {row.sgst.toFixed(2)}
+                              </td>
+                            </>
+                          ) : (
+                            <>
+                              <td className="border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums">
+                                {formatGstRatePct(row.rate)}
+                              </td>
+                              <td className="border border-slate-300 px-1.5 py-1 text-right font-mono tabular-nums">
+                                {row.igst.toFixed(2)}
+                              </td>
+                            </>
+                          )}
+                          <td className="border border-slate-300 px-1.5 py-1 text-right font-mono font-semibold tabular-nums">
                             {(row.cgst + row.sgst + row.igst).toFixed(2)}
                           </td>
                         </tr>
@@ -564,17 +737,29 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
                     </div>
                   </div>
 
-                  {(profile.upiId || (profile.bankAccountNumber && profile.bankIfsc)) && (
+                  {(uploadedPaymentQr ||
+                    profile.upiId ||
+                    (profile.bankAccountNumber && profile.bankIfsc)) && (
                     <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2.5">
-                      <BankQrCode
-                        profile={profile}
-                        amount={qrAmount}
-                        invoiceNumber={invoice.invoiceNumber}
-                        size={88}
-                      />
+                      {uploadedPaymentQr ? (
+                        <img
+                          src={uploadedPaymentQr}
+                          alt="BHIM UPI Payment QR Code"
+                          className="h-[88px] w-[88px] object-contain bg-white"
+                        />
+                      ) : (
+                        <BankQrCode
+                          profile={profile}
+                          amount={qrAmount}
+                          invoiceNumber={invoice.invoiceNumber}
+                          size={88}
+                        />
+                      )}
                       <div className="text-[11px] leading-tight">
-                        <div className="font-semibold text-slate-900">Scan &amp; Pay</div>
-                        <div className="mt-0.5 text-slate-500">UPI / Bank Transfer</div>
+                        <div className="font-semibold text-slate-900">Payment QR</div>
+                        <div className="mt-0.5 text-slate-500">
+                          {uploadedPaymentQr ? 'BHIM UPI · Scan & Pay' : 'Scan & Pay (UPI / Bank)'}
+                        </div>
                         <div className="mt-1 font-mono font-semibold tabular-nums text-slate-900">
                           {formatINR(qrAmount)}
                         </div>
@@ -587,13 +772,24 @@ export const InvoicePreviewModal: React.FC<InvoicePreviewModalProps> = ({
               <div className="relative z-10 flex flex-wrap items-end justify-between gap-6 border-t border-slate-200 pt-5">
                 <div className="max-w-md text-[11px] text-slate-600 whitespace-pre-line">
                   <div className="font-semibold text-slate-800 mb-1">Terms &amp; Conditions</div>
-                  {invoice.notes || profile.termsNotes}
+                  {resolvedTermsText}
                 </div>
                 <div className="text-right">
                   <div className="text-[11px] text-slate-500">
                     For {profile.legalName || profile.tradeName || 'Authorized Issuer'}
                   </div>
-                  <div className="mt-8 border-t border-slate-400 pt-1 text-xs font-medium text-slate-800">
+                  {signatureDataUrl ? (
+                    <div className="mt-2 mb-1 flex justify-end">
+                      <img
+                        src={signatureDataUrl}
+                        alt="Authorized Signature"
+                        className="max-h-14 max-w-[160px] object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="mt-8" />
+                  )}
+                  <div className="border-t border-slate-400 pt-1 text-xs font-medium text-slate-800">
                     Authorized Signatory
                   </div>
                 </div>

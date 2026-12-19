@@ -53,6 +53,7 @@ import { LineEditorModal } from './components/InvoiceModal';
 import { InvoicePreviewModal } from './components/InvoicePreviewModal';
 import { InvoicesView } from './components/InvoicesView';
 import { InventoryView } from './components/InventoryView';
+import { LoginModal } from './components/LoginModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { OrdersView } from './components/OrdersView';
 import { PurchaseModal } from './components/PurchaseModal';
@@ -131,6 +132,10 @@ export default function App() {
   }>({ open: false });
   const [dispatchCustomerFilter, setDispatchCustomerFilter] = useState<string>('');
   const [excelImportTarget, setExcelImportTarget] = useState<ImportEntityKey | null>(null);
+  const [loginModal, setLoginModal] = useState<{ open: boolean; mode: 'signin' | 'setup' }>({
+    open: false,
+    mode: 'signin',
+  });
 
   const syncInFlightRef = useRef(false);
   const pendingAutoSyncRef = useRef(false);
@@ -579,7 +584,7 @@ export default function App() {
             ) : (
               <button
                 type="button"
-                onClick={() => void handleSignIn()}
+                onClick={() => setLoginModal({ open: true, mode: 'signin' })}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
               >
                 <LogIn className="h-3.5 w-3.5 text-blue-700" />
@@ -797,6 +802,7 @@ export default function App() {
                 showToast('Business GST profile saved.');
               }}
               onSignIn={handleSignIn}
+              onOpenEmailLogin={(mode = 'signin') => setLoginModal({ open: true, mode })}
               onSignOut={handleSignOut}
               onSyncNow={(workspaceId) => runSync({ overrideWorkspaceId: workspaceId })}
               onSelectWorkspace={handleSelectWorkspace}
@@ -960,6 +966,14 @@ export default function App() {
             refreshSnapshot();
             showToast(msg);
           }}
+        />
+      )}
+
+      {loginModal.open && (
+        <LoginModal
+          initialMode={loginModal.mode}
+          onClose={() => setLoginModal({ open: false, mode: 'signin' })}
+          onSuccess={(msg) => showToast(msg)}
         />
       )}
 

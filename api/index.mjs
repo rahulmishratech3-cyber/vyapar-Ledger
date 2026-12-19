@@ -1879,6 +1879,8 @@ function buildExcludedUpdateSet(tableName) {
 var EXISTING_CHECK_CHUNK = 200;
 var UPSERT_BATCH_SIZE = 100;
 async function restoreWorkspaceFromBackup(uid, email, displayName, opts) {
+  const userWorkspaces = await upsertUserAndEnsureWorkspace(uid, email, displayName);
+  const ownedWorkspaceIds = new Set(userWorkspaces.map((w) => w.id));
   const workspace = await resolveWorkspace(uid, email, displayName, opts.workspaceId);
   const mode = opts.mode === "replace" ? "replace" : "merge";
   const serverTime = /* @__PURE__ */ new Date();
@@ -1919,22 +1921,32 @@ async function restoreWorkspaceFromBackup(uid, email, displayName, opts) {
       const allIds = Array.from(normalizedById.keys());
       if (allIds.length === 0) continue;
       const blockedIds = /* @__PURE__ */ new Set();
+      const relocateIds = /* @__PURE__ */ new Set();
       for (let i = 0; i < allIds.length; i += EXISTING_CHECK_CHUNK) {
         const idChunk = allIds.slice(i, i + EXISTING_CHECK_CHUNK);
         const existingRows = await tx.select({ id: table.id, workspaceId: table.workspaceId }).from(table).where(inArray(table.id, idChunk));
         for (const row of existingRows) {
           if (row.workspaceId !== workspace.id) {
-            blockedIds.add(String(row.id));
+            if (ownedWorkspaceIds.has(row.workspaceId)) {
+              relocateIds.add(String(row.id));
+            } else {
+              blockedIds.add(String(row.id));
+            }
           }
         }
       }
       const rowsToUpsert = [];
+      const rowsToRelocate = [];
       for (const [id, row] of normalizedById.entries()) {
         if (blockedIds.has(id)) {
           skippedCount++;
           continue;
         }
-        rowsToUpsert.push(row);
+        if (relocateIds.has(id)) {
+          rowsToRelocate.push(row);
+        } else {
+          rowsToUpsert.push(row);
+        }
       }
       const updateSet = buildExcludedUpdateSet(tableName);
       for (let i = 0; i < rowsToUpsert.length; i += UPSERT_BATCH_SIZE) {
@@ -1942,6 +1954,18 @@ async function restoreWorkspaceFromBackup(uid, email, displayName, opts) {
         await tx.insert(table).values(batch).onConflictDoUpdate({
           target: table.id,
           set: updateSet
+        });
+        restoredCount += batch.length;
+      }
+      const relocateUpdateSet = {
+        ...updateSet,
+        workspaceId: sql2`excluded.${sql2.identifier("workspace_id")}`
+      };
+      for (let i = 0; i < rowsToRelocate.length; i += UPSERT_BATCH_SIZE) {
+        const batch = rowsToRelocate.slice(i, i + UPSERT_BATCH_SIZE);
+        await tx.insert(table).values(batch).onConflictDoUpdate({
+          target: table.id,
+          set: relocateUpdateSet
         });
         restoredCount += batch.length;
       }
