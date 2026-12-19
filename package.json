@@ -3,10 +3,17 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "overrides": {
+    "jwks-rsa": "3.1.0",
+    "jose": "^4.15.9"
+  },
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build && npm run build:api",
-    "build:api": "esbuild src/apiApp.ts --bundle --platform=node --format=esm --packages=external --outfile=api/index.mjs",
+    "build:api": "esbuild src/apiApp.ts --bundle --platform=node --format=esm --packages=external --banner:js=\"import { createRequire } from 'module'; const require = createRequire(import.meta.url);\" --outfile=api/index.mjs",
     "start": "tsx server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",

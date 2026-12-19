@@ -384,6 +384,8 @@ var dispatches = pgTable("dispatches", {
 });
 
 // src/db/tls.ts
+import fs2 from "fs";
+import path2 from "path";
 import tls from "tls";
 var MAX_CA_CERT_BYTES = 64 * 1024;
 function normalizeCaCert(raw) {
@@ -403,6 +405,7 @@ function normalizeCaCert(raw) {
     } catch {
     }
   }
+  value = value.split("\n").map((line) => line.trim()).filter((line) => line.length > 0).join("\n");
   if (value.length > MAX_CA_CERT_BYTES) {
     throw new Error("INVALID_URL:CA certificate file is too large (max 64 KB).");
   }
@@ -412,6 +415,59 @@ function normalizeCaCert(raw) {
     );
   }
   return value;
+}
+function isSupabaseHost(connectionUrl) {
+  if (!connectionUrl) return false;
+  try {
+    const host = new URL(connectionUrl).hostname.toLowerCase();
+    return host.endsWith(".supabase.co") || host.endsWith(".supabase.com") || host === "supabase.co" || host === "supabase.com";
+  } catch {
+    return false;
+  }
+}
+function loadConfiguredCaCert(connectionUrl) {
+  const inlineEnv = process.env["DATABASE_SSL_CA"]?.trim();
+  if (inlineEnv) {
+    return inlineEnv;
+  }
+  const explicitPath = process.env["DATABASE_SSL_CA_PATH"]?.trim();
+  if (explicitPath) {
+    const resolved = path2.resolve(process.cwd(), explicitPath);
+    try {
+      if (fs2.existsSync(resolved) && fs2.statSync(resolved).isFile()) {
+        const content = fs2.readFileSync(resolved, "utf8").trim();
+        if (content) return content;
+      }
+    } catch {
+    }
+  }
+  if (isSupabaseHost(connectionUrl)) {
+    const supabaseCertPaths = [
+      path2.resolve(process.cwd(), "certs", "prod-ca-2021.crt"),
+      path2.resolve(process.cwd(), "prod-ca-2021.crt")
+    ];
+    for (const certPath of supabaseCertPaths) {
+      try {
+        if (fs2.existsSync(certPath) && fs2.statSync(certPath).isFile()) {
+          const content = fs2.readFileSync(certPath, "utf8").trim();
+          if (content) return content;
+        }
+      } catch {
+      }
+    }
+  }
+  return void 0;
+}
+function readNodeExtraCaCert() {
+  const extraPath = process.env["NODE_EXTRA_CA_CERTS"]?.trim();
+  if (!extraPath) return void 0;
+  try {
+    if (fs2.existsSync(extraPath) && fs2.statSync(extraPath).isFile()) {
+      return fs2.readFileSync(extraPath, "utf8").trim() || void 0;
+    }
+  } catch {
+  }
+  return void 0;
 }
 function stripConflictingSslParams(parsedUrl) {
   const clean = new URL(parsedUrl.toString());
@@ -427,9 +483,11 @@ function buildVerifiedTlsOptions(rawCaCert) {
   if (!caCert) {
     return { rejectUnauthorized: true };
   }
+  const extraCa = readNodeExtraCaCert();
+  const caList = extraCa ? [...tls.rootCertificates, extraCa, caCert] : [...tls.rootCertificates, caCert];
   return {
     rejectUnauthorized: true,
-    ca: [...tls.rootCertificates, caCert]
+    ca: caList
   };
 }
 
@@ -466,7 +524,7 @@ var createPool = () => {
       }
       let ssl;
       try {
-        ssl = buildVerifiedTlsOptions(process.env["DATABASE_SSL_CA"]);
+        ssl = buildVerifiedTlsOptions(loadConfiguredCaCert(cleanUrl));
       } catch (error) {
         const rawMsg = error instanceof Error ? error.message : "Invalid DATABASE_SSL_CA value.";
         const cleanMsg = rawMsg.startsWith("INVALID_URL:") ? rawMsg.slice("INVALID_URL:".length) : rawMsg;
@@ -583,10 +641,13 @@ async function upsertUserAndEnsureWorkspace(uid, email, displayName) {
     return result;
   } catch (error) {
     console.error("Database user/workspace sync failed:", error);
-    const causeMsg = error instanceof Error ? `${error.message} ${error.cause instanceof Error ? error.cause.message : ""}` : "";
-    if (/self-signed certificate|unable to verify|SELF_SIGNED_CERT_IN_CHAIN/i.test(causeMsg)) {
+    const causeCode = error instanceof Error && typeof error.cause === "object" && error.cause !== null && "code" in error.cause ? String(error.cause.code ?? "") : "";
+    const causeMsg = error instanceof Error ? `${error.message} ${error.cause instanceof Error ? error.cause.message : ""} ${causeCode}` : "";
+    if (/self-signed certificate|unable to verify|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT/i.test(
+      causeMsg
+    )) {
       throw new Error(
-        "Database TLS certificate verification failed. Set DATABASE_SSL_CA to the contents of your Supabase prod-ca-2021.crt certificate (or base64-encoded PEM) in your environment variables.",
+        "Database TLS certificate verification failed. Set DATABASE_SSL_CA to the contents of your Supabase prod-ca-2021.crt certificate (or base64-encoded PEM), or add certs/prod-ca-2021.crt to the project.",
         { cause: error }
       );
     }
@@ -1063,7 +1124,7 @@ async function syncWorkspaceDelta(uid, email, displayName, request) {
       changes
     };
   } catch (error) {
-    if (error instanceof Error && error.message === "UNAUTHORIZED_WORKSPACE") {
+    if (error instanceof Error && (error.message === "UNAUTHORIZED_WORKSPACE" || error.message.includes("Database TLS certificate verification failed"))) {
       throw error;
     }
     console.error("Cloud SQL delta sync failed:", error);

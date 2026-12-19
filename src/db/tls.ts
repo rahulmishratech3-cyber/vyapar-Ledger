@@ -64,34 +64,59 @@ export function normalizeCaCert(raw?: string): string | undefined {
   return value;
 }
 
+function isSupabaseHost(connectionUrl?: string): boolean {
+  if (!connectionUrl) return false;
+  try {
+    const host = new URL(connectionUrl).hostname.toLowerCase();
+    return (
+      host.endsWith('.supabase.co') ||
+      host.endsWith('.supabase.com') ||
+      host === 'supabase.co' ||
+      host === 'supabase.com'
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Loads the configured CA certificate from env var or an optional local certificate file.
- * Checks DATABASE_SSL_CA, DATABASE_SSL_CA_PATH, ./certs/prod-ca-2021.crt, and ./prod-ca-2021.crt.
+ * Checks DATABASE_SSL_CA, DATABASE_SSL_CA_PATH, and (for Supabase hosts) the bundled
+ * verified public Root CA at ./certs/prod-ca-2021.crt or ./prod-ca-2021.crt.
  */
-export function loadConfiguredCaCert(): string | undefined {
+export function loadConfiguredCaCert(connectionUrl?: string): string | undefined {
   const inlineEnv = process.env['DATABASE_SSL_CA']?.trim();
   if (inlineEnv) {
     return inlineEnv;
   }
 
-  const candidatePaths: string[] = [];
   const explicitPath = process.env['DATABASE_SSL_CA_PATH']?.trim();
   if (explicitPath) {
-    candidatePaths.push(path.resolve(process.cwd(), explicitPath));
-  }
-  candidatePaths.push(
-    path.resolve(process.cwd(), 'certs', 'prod-ca-2021.crt'),
-    path.resolve(process.cwd(), 'prod-ca-2021.crt'),
-  );
-
-  for (const certPath of candidatePaths) {
+    const resolved = path.resolve(process.cwd(), explicitPath);
     try {
-      if (fs.existsSync(certPath) && fs.statSync(certPath).isFile()) {
-        const content = fs.readFileSync(certPath, 'utf8').trim();
+      if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
+        const content = fs.readFileSync(resolved, 'utf8').trim();
         if (content) return content;
       }
     } catch {
-      // Ignore unreadable optional cert path and continue
+      // Ignore unreadable optional cert path
+    }
+  }
+
+  if (isSupabaseHost(connectionUrl)) {
+    const supabaseCertPaths = [
+      path.resolve(process.cwd(), 'certs', 'prod-ca-2021.crt'),
+      path.resolve(process.cwd(), 'prod-ca-2021.crt'),
+    ];
+    for (const certPath of supabaseCertPaths) {
+      try {
+        if (fs.existsSync(certPath) && fs.statSync(certPath).isFile()) {
+          const content = fs.readFileSync(certPath, 'utf8').trim();
+          if (content) return content;
+        }
+      } catch {
+        // Ignore unreadable optional cert path and continue
+      }
     }
   }
 

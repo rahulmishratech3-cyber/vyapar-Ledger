@@ -1,7 +1,7 @@
 {
   "functions": {
     "api/**/*.{js,mjs,ts}": {
-      "includeFiles": "firebase-applet-config.json"
+      "includeFiles": "{firebase-applet-config.json,certs/prod-ca-2021.crt}"
     }
   },
   "rewrites": [

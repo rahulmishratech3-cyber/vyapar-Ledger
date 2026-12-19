@@ -43,7 +43,7 @@ export const createPool = () => {
 
       let ssl: { rejectUnauthorized: true; ca?: string[] };
       try {
-        ssl = buildVerifiedTlsOptions(loadConfiguredCaCert());
+        ssl = buildVerifiedTlsOptions(loadConfiguredCaCert(cleanUrl));
       } catch (error) {
         const rawMsg = error instanceof Error ? error.message : 'Invalid DATABASE_SSL_CA value.';
         const cleanMsg = rawMsg.startsWith('INVALID_URL:')
