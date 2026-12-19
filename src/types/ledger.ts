@@ -397,5 +397,54 @@ export function formatINR(amount: number): string {
 }
 
 export function getStateName(code: string): string {
-  return INDIAN_STATES.find((s) => s.code === code)?.name ?? 'Maharashtra';
+  return INDIAN_STATES.find((s) => s.code === code)?.name ?? 'Uttar Pradesh';
+}
+
+export const UP_STATE_CODE = '09';
+
+export function resolveSupplierStateCode(
+  rawStateCode?: string,
+  supplierGstin?: string,
+  fallback: string = UP_STATE_CODE,
+): string {
+  const gstin = (supplierGstin ?? '').trim().toUpperCase();
+  if (gstin.length >= 2) {
+    const prefix = gstin.slice(0, 2);
+    if (INDIAN_STATES.some((s) => s.code === prefix)) {
+      return prefix;
+    }
+  }
+  const digits = (rawStateCode ?? '').replace(/\D/g, '');
+  if (digits) {
+    const padded = digits.padStart(2, '0').slice(0, 2);
+    if (INDIAN_STATES.some((s) => s.code === padded)) {
+      return padded;
+    }
+  }
+  return INDIAN_STATES.some((s) => s.code === fallback) ? fallback : UP_STATE_CODE;
+}
+
+/**
+ * Supplier GST rule:
+ * - Uttar Pradesh (state code 09) suppliers -> INTRA_STATE (CGST + SGST)
+ * - Other state suppliers -> INTER_STATE (IGST)
+ */
+export function getPurchaseTaxMode(
+  supplierStateCode?: string,
+  supplierGstin?: string,
+): TaxMode {
+  const code = resolveSupplierStateCode(supplierStateCode, supplierGstin, UP_STATE_CODE);
+  return code === UP_STATE_CODE ? 'INTRA_STATE' : 'INTER_STATE';
+}
+
+export function splitGstAmount(
+  totalTax: number,
+  taxMode: TaxMode,
+): { cgst: number; sgst: number; igst: number } {
+  const safeTax = round2(Math.max(0, totalTax));
+  if (taxMode === 'INTRA_STATE') {
+    const cgst = round2(safeTax / 2);
+    return { cgst, sgst: round2(safeTax - cgst), igst: 0 };
+  }
+  return { cgst: 0, sgst: 0, igst: safeTax };
 }

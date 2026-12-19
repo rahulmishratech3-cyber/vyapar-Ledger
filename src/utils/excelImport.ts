@@ -1,8 +1,10 @@
 import {
   computeLineTax,
+  getPurchaseTaxMode,
   getStateName,
   INDIAN_STATES,
   round2,
+  UP_STATE_CODE,
   type BusinessProfile,
   type Customer,
   type DispatchRecord,
@@ -1291,9 +1293,9 @@ export function buildExcelImportPreview(
           getByAliases(head, ['Supplier State Code', 'State Code']),
           getByAliases(head, ['Supplier State Name', 'State Name', 'State']),
           supplierGstin,
-          profile.stateCode || '27',
+          UP_STATE_CODE,
         );
-        const taxMode: TaxMode = supplierStateCode === (profile.stateCode || '27') ? 'INTRA_STATE' : 'INTER_STATE';
+        const taxMode: TaxMode = getPurchaseTaxMode(supplierStateCode, supplierGstin);
         const existingBill = purchaseByNumber.get(billNumber.toLowerCase());
         const purchaseId = existingBill?.id ?? uuid();
 

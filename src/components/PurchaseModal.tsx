@@ -4,10 +4,12 @@ import { newUuid } from '../local/sqliteDb';
 import {
   computeLineTax,
   formatINR,
+  getPurchaseTaxMode,
   getStateName,
   GST_SLABS,
   INDIAN_STATES,
   round2,
+  UP_STATE_CODE,
   type BusinessProfile,
   type InventoryItem,
   type LineItemDraft,
@@ -53,7 +55,7 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
   const [supplierName, setSupplierName] = useState(initialPurchase?.supplierName ?? '');
   const [supplierGstin, setSupplierGstin] = useState(initialPurchase?.supplierGstin ?? '');
   const [supplierStateCode, setSupplierStateCode] = useState(
-    initialPurchase?.supplierStateCode ?? profile.stateCode,
+    initialPurchase?.supplierStateCode ?? UP_STATE_CODE,
   );
   const [billDate, setBillDate] = useState(initialPurchase?.billDate ?? today);
   const [dueDate, setDueDate] = useState(initialPurchase?.dueDate ?? plus30);
@@ -95,7 +97,7 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
     ];
   });
 
-  const taxMode = supplierStateCode === profile.stateCode ? 'INTRA_STATE' : 'INTER_STATE';
+  const taxMode = getPurchaseTaxMode(supplierStateCode, supplierGstin);
   const supplierStateName = getStateName(supplierStateCode);
 
   const handleGstinChange = (raw: string) => {
@@ -357,11 +359,13 @@ export const PurchaseModal: React.FC<PurchaseModalProps> = ({
                 : 'Add Purchase Bill'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500">
-              Your State: {profile.stateName} ({profile.stateCode}) · Supplier Origin:{' '}
-              {supplierStateName} ({supplierStateCode}) ·{' '}
-              {taxMode === 'INTRA_STATE'
-                ? 'Intra-State ITC (CGST + SGST)'
-                : 'Inter-State ITC (IGST)'}
+              Supplier Origin: {supplierStateName} ({supplierStateCode}) ·{' '}
+              <span className="font-medium text-slate-700">
+                {taxMode === 'INTRA_STATE'
+                  ? 'CGST + SGST (Uttar Pradesh)'
+                  : 'IGST (Other State)'}
+              </span>{' '}
+              · Rule: UP (09) = CGST + SGST, Other States = IGST
             </p>
           </div>
           <button

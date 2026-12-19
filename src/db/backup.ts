@@ -840,6 +840,8 @@ export async function restoreWorkspaceFromBackup(
     tables: Partial<Record<SyncEntityTable, unknown>>;
   },
 ): Promise<BackupRestoreResponse> {
+  const userWorkspaces = await upsertUserAndEnsureWorkspace(uid, email, displayName);
+  const ownedWorkspaceIds = new Set(userWorkspaces.map((w) => w.id));
   const workspace = await resolveWorkspace(uid, email, displayName, opts.workspaceId);
   const mode: BackupRestoreMode = opts.mode === 'replace' ? 'replace' : 'merge';
   const serverTime = new Date();
@@ -884,8 +886,11 @@ export async function restoreWorkspaceFromBackup(
       const allIds = Array.from(normalizedById.keys());
       if (allIds.length === 0) continue;
 
-      // Batch check existing row owners so we never overwrite another workspace's row ID
+      // Batch check existing row owners:
+      // - Block IDs belonging to a different user's workspace (cross-tenant security)
+      // - Allow moving/updating IDs belonging to another workspace of THIS same user
       const blockedIds = new Set<string>();
+      const relocateIds = new Set<string>();
       for (let i = 0; i < allIds.length; i += EXISTING_CHECK_CHUNK) {
         const idChunk = allIds.slice(i, i + EXISTING_CHECK_CHUNK);
         const existingRows = (await tx
@@ -894,18 +899,27 @@ export async function restoreWorkspaceFromBackup(
           .where(inArray(table.id, idChunk))) as Array<{ id: string; workspaceId: string }>;
         for (const row of existingRows) {
           if (row.workspaceId !== workspace.id) {
-            blockedIds.add(String(row.id));
+            if (ownedWorkspaceIds.has(row.workspaceId)) {
+              relocateIds.add(String(row.id));
+            } else {
+              blockedIds.add(String(row.id));
+            }
           }
         }
       }
 
       const rowsToUpsert: Array<Record<string, unknown>> = [];
+      const rowsToRelocate: Array<Record<string, unknown>> = [];
       for (const [id, row] of normalizedById.entries()) {
         if (blockedIds.has(id)) {
           skippedCount++;
           continue;
         }
-        rowsToUpsert.push(row);
+        if (relocateIds.has(id)) {
+          rowsToRelocate.push(row);
+        } else {
+          rowsToUpsert.push(row);
+        }
       }
 
       const updateSet = buildExcludedUpdateSet(tableName);
@@ -917,6 +931,22 @@ export async function restoreWorkspaceFromBackup(
           .onConflictDoUpdate({
             target: table.id,
             set: updateSet,
+          });
+        restoredCount += batch.length;
+      }
+
+      const relocateUpdateSet = {
+        ...updateSet,
+        workspaceId: sql`excluded.${sql.identifier('workspace_id')}`,
+      };
+      for (let i = 0; i < rowsToRelocate.length; i += UPSERT_BATCH_SIZE) {
+        const batch = rowsToRelocate.slice(i, i + UPSERT_BATCH_SIZE);
+        await tx
+          .insert(table)
+          .values(batch)
+          .onConflictDoUpdate({
+            target: table.id,
+            set: relocateUpdateSet,
           });
         restoredCount += batch.length;
       }

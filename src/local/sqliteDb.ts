@@ -2,8 +2,12 @@ import initSqlJs, { type Database } from 'sql.js';
 import { loadSqliteSnapshot, saveSqliteSnapshot } from './idbPersist';
 import {
   computeLineTax,
+  getPurchaseTaxMode,
   getStateName,
+  resolveSupplierStateCode,
   round2,
+  splitGstAmount,
+  UP_STATE_CODE,
   type BusinessProfile,
   type Customer,
   type DispatchRecord,
@@ -392,8 +396,8 @@ function createEmptyProfile(): BusinessProfile {
     legalName: '',
     tradeName: '',
     gstin: '',
-    stateCode: '27',
-    stateName: getStateName('27'),
+    stateCode: UP_STATE_CODE,
+    stateName: getStateName(UP_STATE_CODE),
     address: '',
     phone: '',
     email: '',
@@ -1173,21 +1177,43 @@ export function readLedgerSnapshot(): LocalLedgerSnapshot {
     `SELECT * FROM purchases WHERE deleted_at IS NULL ORDER BY bill_date DESC, bill_number DESC`,
   ).map((r) => {
     const id = String(r['id']);
+    const supplierGstin = String(r['supplier_gstin']);
+    const supplierStateCode = resolveSupplierStateCode(
+      String(r['supplier_state_code']),
+      supplierGstin,
+      UP_STATE_CODE,
+    );
+    const taxMode = getPurchaseTaxMode(supplierStateCode, supplierGstin);
+    const rawItems = purchaseItemsAll.filter((pi) => pi.purchaseId === id);
+    const normalizedItems = rawItems.map((pi) => {
+      const lineTotalTax = round2(pi.cgstAmount + pi.sgstAmount + pi.igstAmount);
+      const split = splitGstAmount(lineTotalTax, taxMode);
+      return {
+        ...pi,
+        cgstAmount: split.cgst,
+        sgstAmount: split.sgst,
+        igstAmount: split.igst,
+      };
+    });
+    const billTotalTax = round2(
+      Number(r['cgst_total']) + Number(r['sgst_total']) + Number(r['igst_total']),
+    );
+    const billSplit = splitGstAmount(billTotalTax, taxMode);
     return {
       id,
       billNumber: String(r['bill_number']),
       supplierName: String(r['supplier_name']),
-      supplierGstin: String(r['supplier_gstin']),
-      supplierStateCode: String(r['supplier_state_code']),
-      supplierStateName: String(r['supplier_state_name']),
-      taxMode: String(r['tax_mode']) as PurchaseBill['taxMode'],
+      supplierGstin,
+      supplierStateCode,
+      supplierStateName: getStateName(supplierStateCode),
+      taxMode,
       billDate: String(r['bill_date']),
       dueDate: String(r['due_date']),
       status: String(r['status']) as PurchaseStatus,
       subtotal: Number(r['subtotal']),
-      cgstTotal: Number(r['cgst_total']),
-      sgstTotal: Number(r['sgst_total']),
-      igstTotal: Number(r['igst_total']),
+      cgstTotal: billSplit.cgst,
+      sgstTotal: billSplit.sgst,
+      igstTotal: billSplit.igst,
       roundOff: Number(r['round_off']),
       grandTotal: Number(r['grand_total']),
       amountPaid: Number(r['amount_paid']),
@@ -1195,7 +1221,7 @@ export function readLedgerSnapshot(): LocalLedgerSnapshot {
       updatedAt: String(r['updated_at']),
       deletedAt: null,
       version: Number(r['version']),
-      items: purchaseItemsAll.filter((pi) => pi.purchaseId === id),
+      items: normalizedItems,
     };
   });
 
@@ -1811,8 +1837,12 @@ export async function createPurchaseLocal(
 ): Promise<PurchaseBill> {
   const db = getDb();
   const snapshot = readLedgerSnapshot();
-  const taxMode =
-    input.supplierStateCode === snapshot.profile.stateCode ? 'INTRA_STATE' : 'INTER_STATE';
+  const normalizedSupplierStateCode = resolveSupplierStateCode(
+    input.supplierStateCode,
+    input.supplierGstin,
+    UP_STATE_CODE,
+  );
+  const taxMode = getPurchaseTaxMode(normalizedSupplierStateCode, input.supplierGstin);
   const purchaseId = input.id || newUuid();
   const ts = nowIso();
   const existing = snapshot.purchases.find((p) => p.id === purchaseId);
@@ -1849,8 +1879,8 @@ export async function createPurchaseLocal(
     billNumber: input.billNumber,
     supplierName: input.supplierName,
     supplierGstin: input.supplierGstin,
-    supplierStateCode: input.supplierStateCode,
-    supplierStateName: getStateName(input.supplierStateCode),
+    supplierStateCode: normalizedSupplierStateCode,
+    supplierStateName: getStateName(normalizedSupplierStateCode),
     taxMode,
     billDate: input.billDate,
     dueDate: input.dueDate,

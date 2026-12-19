@@ -303,7 +303,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
     await applyCloudSyncResponse(result, []);
   };
 
-  const handleRestoreFromFile = async () => {
+  const handleRestoreFromFile = async (forceLocal = false) => {
     if (!filePreview) return;
     if (restoreMode === 'replace' && !confirmReplace) {
       setConfirmReplace(true);
@@ -315,7 +315,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
     setSuccessMsg(null);
 
     try {
-      if (user && navigator.onLine) {
+      if (!forceLocal && user && navigator.onLine) {
         const res = await authFetch('/api/backup/restore', {
           method: 'POST',
           body: JSON.stringify({
@@ -351,7 +351,24 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
           restoreMode,
           true,
         );
-        const msg = `Restored ${count} records into this browser${
+        const activeByTable: Partial<Record<SyncEntityTable, number>> = {};
+        let activeTotal = 0;
+        for (const t of KNOWN_TABLES) {
+          const n = filePreview.counts[t] ?? 0;
+          if (n > 0) {
+            activeByTable[t] = n;
+            activeTotal += n;
+          }
+        }
+        setRestoreSummary({
+          workspaceName: 'This Browser Ledger',
+          restoredCount: count,
+          skippedCount: 0,
+          activeTotal,
+          deletedTotal: 0,
+          activeByTable,
+        });
+        const msg = `Restored ${count} records into your ledger${
           user ? ' (queued to sync when back online).' : '. Sign in to sync with Cloud SQL.'
         }`;
         setSuccessMsg(msg);
@@ -835,7 +852,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
                     </div>
                   )}
 
-                  <div className="flex justify-end gap-2 pt-1">
+                  <div className="flex flex-wrap justify-end gap-2 pt-1">
                     {confirmReplace && (
                       <button
                         type="button"
@@ -845,10 +862,21 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
                         Cancel
                       </button>
                     )}
+                    {user && navigator.onLine && (
+                      <button
+                        type="button"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => void handleRestoreFromFile(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <Database className="h-3.5 w-3.5 text-slate-600" />
+                        Restore to Local Ledger
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={Boolean(busyAction)}
-                      onClick={handleRestoreFromFile}
+                      onClick={() => void handleRestoreFromFile(false)}
                       className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-medium text-white disabled:opacity-50 ${
                         confirmReplace ? 'bg-red-700 hover:bg-red-800' : 'bg-blue-700 hover:bg-blue-800'
                       }`}

@@ -1,7 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import { CreditCard, FileSpreadsheet, Pencil, Plus, Receipt, Search, X } from 'lucide-react';
 import { StatusText } from './StatusText';
-import { formatINR, round2, type PurchaseBill } from '../types/ledger';
+import {
+  formatINR,
+  getPurchaseTaxMode,
+  round2,
+  splitGstAmount,
+  type PurchaseBill,
+} from '../types/ledger';
 
 interface PurchasesViewProps {
   purchases: PurchaseBill[];
@@ -21,6 +27,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   onOpenImport,
 }) => {
   const [statusFilter, setStatusFilter] = useState<(typeof STATUS_TABS)[number]>('All');
+  const [gstRegionFilter, setGstRegionFilter] = useState<'all' | 'up' | 'other'>('all');
   const [search, setSearch] = useState('');
   const [payingBill, setPayingBill] = useState<PurchaseBill | null>(null);
   const [payAmount, setPayAmount] = useState('');
@@ -30,18 +37,22 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
     const q = search.trim().toLowerCase();
     return purchases.filter((bill) => {
       if (statusFilter !== 'All' && bill.status !== statusFilter) return false;
+      const effectiveTaxMode = getPurchaseTaxMode(bill.supplierStateCode, bill.supplierGstin);
+      if (gstRegionFilter === 'up' && effectiveTaxMode !== 'INTRA_STATE') return false;
+      if (gstRegionFilter === 'other' && effectiveTaxMode !== 'INTER_STATE') return false;
       if (!q) return true;
       return (
         bill.billNumber.toLowerCase().includes(q) ||
         bill.supplierName.toLowerCase().includes(q) ||
         bill.supplierGstin.toLowerCase().includes(q) ||
+        bill.supplierStateName.toLowerCase().includes(q) ||
         (bill.items ?? []).some(
           (item) =>
             item.itemName.toLowerCase().includes(q) || item.sku.toLowerCase().includes(q),
         )
       );
     });
-  }, [purchases, statusFilter, search]);
+  }, [purchases, statusFilter, gstRegionFilter, search]);
 
   const summary = useMemo(() => {
     const activeBills = purchases.filter((b) => b.status !== 'Draft');
@@ -127,6 +138,17 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <select
+              value={gstRegionFilter}
+              onChange={(e) => setGstRegionFilter(e.target.value as 'all' | 'up' | 'other')}
+              aria-label="Filter suppliers by GST region"
+              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-700 focus:outline-none"
+            >
+              <option value="all">All Suppliers (UP &amp; Other)</option>
+              <option value="up">Uttar Pradesh (CGST + SGST)</option>
+              <option value="other">Other States (IGST)</option>
+            </select>
+
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
@@ -134,7 +156,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 placeholder="Search bill #, supplier, product..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="w-60 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
+                className="w-56 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
               />
             </div>
 
@@ -195,6 +217,11 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                     billItems.length > 2
                       ? `${billItems[0].itemName}, ${billItems[1].itemName} +${billItems.length - 2} more`
                       : billItems.map((i) => i.itemName).join(', ');
+                  const effectiveTaxMode = getPurchaseTaxMode(
+                    bill.supplierStateCode,
+                    bill.supplierGstin,
+                  );
+                  const taxSplit = splitGstAmount(inputGst, effectiveTaxMode);
                   return (
                     <tr key={bill.id} className="hover:bg-slate-50/80">
                       <td className="px-5 py-3 font-mono font-semibold text-slate-900">
@@ -223,12 +250,23 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                       </td>
                       <td className="px-4 py-3 text-slate-600">
                         <div>{bill.supplierStateName}</div>
-                        <div className="text-[11px] text-slate-400">
-                          {bill.taxMode === 'INTRA_STATE' ? 'CGST+SGST' : 'IGST'}
+                        <div
+                          className={`text-[11px] font-medium ${
+                            effectiveTaxMode === 'INTRA_STATE'
+                              ? 'text-emerald-700'
+                              : 'text-blue-700'
+                          }`}
+                        >
+                          {effectiveTaxMode === 'INTRA_STATE' ? 'CGST + SGST' : 'IGST'}
                         </div>
                       </td>
                       <td className="px-4 py-3 text-right font-mono tabular-nums text-blue-700">
-                        {formatINR(inputGst)}
+                        <div>{formatINR(inputGst)}</div>
+                        <div className="text-[10px] text-slate-500 whitespace-nowrap">
+                          {effectiveTaxMode === 'INTRA_STATE'
+                            ? `C ${formatINR(taxSplit.cgst)} · S ${formatINR(taxSplit.sgst)}`
+                            : `IGST ${formatINR(taxSplit.igst)}`}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right font-mono font-semibold tabular-nums text-slate-900">
                         {formatINR(bill.grandTotal)}
