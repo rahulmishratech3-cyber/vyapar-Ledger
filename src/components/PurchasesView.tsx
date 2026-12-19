@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { CreditCard, FileSpreadsheet, Pencil, Plus, Receipt, Search, X } from 'lucide-react';
+import { CreditCard, FileSpreadsheet, FileText, Pencil, Plus, Receipt, Search, X } from 'lucide-react';
 import { StatusText } from './StatusText';
+import { normalizeSupplierKey } from '../utils/accountStatementPdf';
 import {
   formatINR,
   getPurchaseTaxMode,
@@ -15,6 +16,7 @@ interface PurchasesViewProps {
   onEditPurchase: (purchase: PurchaseBill) => void;
   onRecordPayment: (purchaseId: string, amount: number) => Promise<void>;
   onOpenImport?: () => void;
+  onOpenSupplierStatement?: (supplierKey?: string) => void;
 }
 
 const STATUS_TABS = ['All', 'Received', 'Partial', 'Paid', 'Draft'] as const;
@@ -25,6 +27,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   onEditPurchase,
   onRecordPayment,
   onOpenImport,
+  onOpenSupplierStatement,
 }) => {
   const [statusFilter, setStatusFilter] = useState<(typeof STATUS_TABS)[number]>('All');
   const [gstRegionFilter, setGstRegionFilter] = useState<'all' | 'up' | 'other'>('all');
@@ -160,6 +163,17 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
               />
             </div>
 
+            {onOpenSupplierStatement && (
+              <button
+                type="button"
+                onClick={() => onOpenSupplierStatement()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <FileText className="h-3.5 w-3.5 text-blue-700" />
+                Ledger PDF
+              </button>
+            )}
+
             {onOpenImport && (
               <button
                 type="button"
@@ -279,6 +293,20 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                       </td>
                       <td className="px-5 py-3 text-right">
                         <div className="inline-flex items-center gap-1">
+                          {onOpenSupplierStatement && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenSupplierStatement(
+                                  normalizeSupplierKey(bill.supplierName, bill.supplierGstin),
+                                )
+                              }
+                              title="Supplier Ledger Account Statement (PDF)"
+                              className="rounded p-1.5 text-slate-500 hover:bg-blue-50 hover:text-blue-700"
+                            >
+                              <FileText className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => onEditPurchase(bill)}

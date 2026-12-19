@@ -8,6 +8,7 @@ import {
   FileText,
   LayoutDashboard,
   LogIn,
+  LogOut,
   Menu,
   Package,
   Plus,
@@ -42,6 +43,7 @@ import {
   updateOrderStatusLocal,
   type LocalLedgerSnapshot,
 } from './local/sqliteDb';
+import { AccountStatementModal } from './components/AccountStatementModal';
 import { AlertsView } from './components/AlertsView';
 import { CustomersView } from './components/CustomersView';
 import { DashboardView } from './components/DashboardView';
@@ -63,6 +65,7 @@ import { SettingsSyncView } from './components/SettingsSyncView';
 import { WhatsAppShareModal } from './components/WhatsAppShareModal';
 import { computeLowStockAlerts, computePaymentReminders } from './utils/alerts';
 import type { ImportEntityKey } from './utils/excelImport';
+import type { StatementPartyType } from './utils/accountStatementPdf';
 import { downloadInvoicePdf } from './utils/invoicePdf';
 import type {
   Invoice,
@@ -105,6 +108,8 @@ export default function App() {
   const [initError, setInitError] = useState<string | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
   const [workspaces, setWorkspaces] = useState<SyncWorkspaceInfo[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [toast, setToast] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
@@ -136,6 +141,10 @@ export default function App() {
     open: false,
     mode: 'signin',
   });
+  const [statementTarget, setStatementTarget] = useState<{
+    partyType: StatementPartyType;
+    partyId?: string;
+  } | null>(null);
 
   const syncInFlightRef = useRef(false);
   const pendingAutoSyncRef = useRef(false);
@@ -220,7 +229,9 @@ export default function App() {
     const unsub = onAuthStateChanged(auth, (u) => {
       userRef.current = u;
       setUser(u);
+      setAuthChecked(true);
       if (u) {
+        setOfflineMode(false);
         void fetchWorkspaces();
       } else {
         workspacesRef.current = [];
@@ -242,7 +253,8 @@ export default function App() {
 
   const handleSignOut = async () => {
     await logOut();
-    showToast('Signed out of Cloud Sync.');
+    setOfflineMode(false);
+    showToast('Signed out.');
   };
 
   const runSync = useCallback(
@@ -415,7 +427,7 @@ export default function App() {
     );
   }
 
-  if (!snapshot) {
+  if (!snapshot || !authChecked) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50">
         <div className="text-center space-y-2">
@@ -423,6 +435,29 @@ export default function App() {
           <div className="text-xs font-medium text-slate-600">Loading VyaparLedger...</div>
         </div>
       </div>
+    );
+  }
+
+  if (!user && !offlineMode) {
+    return (
+      <>
+        <LoginModal
+          variant="screen"
+          onContinueOffline={() => setOfflineMode(true)}
+          onSuccess={(msg) => showToast(msg)}
+        />
+        {toast && (
+          <div
+            className={`no-print fixed bottom-4 right-4 z-50 rounded-lg border px-4 py-2.5 text-xs font-medium shadow-sm ${
+              toast.type === 'error'
+                ? 'border-red-200 bg-red-50 text-red-800'
+                : 'border-slate-200 bg-slate-900 text-white'
+            }`}
+          >
+            {toast.text}
+          </div>
+        )}
+      </>
     );
   }
 
@@ -522,9 +557,19 @@ export default function App() {
                   : snapshot.pendingSyncCount > 0
                     ? `${snapshot.pendingSyncCount} pending`
                     : 'Up to date'
-                : 'Not signed in'}
+                : 'Offline mode'}
             </span>
           </div>
+          {user && (
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900"
+            >
+              <LogOut className="h-3 w-3" />
+              Sign out
+            </button>
+          )}
         </div>
       </aside>
 
@@ -736,6 +781,9 @@ export default function App() {
                 showToast('Supplier payment recorded.');
               }}
               onOpenImport={() => setExcelImportTarget('purchases')}
+              onOpenSupplierStatement={(supplierKey) =>
+                setStatementTarget({ partyType: 'supplier', partyId: supplierKey })
+              }
             />
           )}
 
@@ -772,6 +820,9 @@ export default function App() {
                 setDispatchCustomerFilter(customerId);
                 setActiveNav('dispatches');
               }}
+              onOpenStatement={(customerId) =>
+                setStatementTarget({ partyType: 'customer', partyId: customerId })
+              }
               onOpenImport={() => setExcelImportTarget('customers')}
             />
           )}
@@ -782,7 +833,9 @@ export default function App() {
               purchases={snapshot.purchases}
               items={snapshot.items}
               customers={snapshot.customers}
+              payments={snapshot.payments}
               profile={snapshot.profile}
+              onOpenStatement={(partyType, partyId) => setStatementTarget({ partyType, partyId })}
               onNotify={(msg) => showToast(msg)}
             />
           )}
@@ -974,6 +1027,20 @@ export default function App() {
           initialMode={loginModal.mode}
           onClose={() => setLoginModal({ open: false, mode: 'signin' })}
           onSuccess={(msg) => showToast(msg)}
+        />
+      )}
+
+      {statementTarget && (
+        <AccountStatementModal
+          initialPartyType={statementTarget.partyType}
+          initialPartyId={statementTarget.partyId}
+          profile={snapshot.profile}
+          customers={snapshot.customers}
+          invoices={snapshot.invoices}
+          payments={snapshot.payments}
+          purchases={snapshot.purchases}
+          onClose={() => setStatementTarget(null)}
+          onNotify={(msg) => showToast(msg)}
         />
       )}
 

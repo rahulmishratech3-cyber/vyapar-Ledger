@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FileSpreadsheet, Pencil, Plus, Search, Truck, Users, X } from 'lucide-react';
+import { FileSpreadsheet, FileText, Pencil, Plus, Search, Truck, Users, X } from 'lucide-react';
 import { newUuid } from '../local/sqliteDb';
 import { getCustomerAddressMeta, saveCustomerAddressMeta } from '../utils/gstRule46Meta';
 import {
@@ -20,6 +20,7 @@ interface CustomersViewProps {
   dispatches?: DispatchRecord[];
   onSaveCustomer: (c: Omit<Customer, 'updatedAt' | 'deletedAt' | 'version'>) => Promise<void>;
   onViewDispatches?: (customerId: string) => void;
+  onOpenStatement?: (customerId: string) => void;
   onOpenImport?: () => void;
 }
 
@@ -30,6 +31,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   dispatches = [],
   onSaveCustomer,
   onViewDispatches,
+  onOpenStatement,
   onOpenImport,
 }) => {
   const [search, setSearch] = useState('');
@@ -315,6 +317,17 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
                     </td>
                     <td className="px-5 py-3 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        {onOpenStatement && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenStatement(c.id)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+                            title="View & Export Customer Ledger Statement PDF"
+                          >
+                            <FileText className="h-3 w-3 text-blue-700" />
+                            Statement
+                          </button>
+                        )}
                         {onViewDispatches && (
                           <button
                             type="button"

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download } from 'lucide-react';
+import { Download, FileText } from 'lucide-react';
 import {
   formatINR,
   round2,
@@ -7,8 +7,15 @@ import {
   type Customer,
   type InventoryItem,
   type Invoice,
+  type PaymentRecord,
   type PurchaseBill,
 } from '../types/ledger';
+import {
+  buildCustomerStatement,
+  buildSupplierStatement,
+  extractUniqueSuppliers,
+  type StatementPartyType,
+} from '../utils/accountStatementPdf';
 import {
   buildGstr3bSummary,
   buildHsnSummary,
@@ -22,7 +29,9 @@ interface ReportsViewProps {
   purchases: PurchaseBill[];
   items: InventoryItem[];
   customers: Customer[];
+  payments?: PaymentRecord[];
   profile: BusinessProfile;
+  onOpenStatement?: (partyType: StatementPartyType, partyId?: string) => void;
   onNotify?: (message: string) => void;
 }
 
@@ -31,12 +40,14 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
   purchases,
   items,
   customers,
+  payments = [],
   profile,
+  onOpenStatement,
   onNotify,
 }) => {
-  const [reportTab, setReportTab] = useState<'gstr1' | 'gstr3b' | 'hsn' | 'inventory' | 'aging'>(
-    'gstr1',
-  );
+  const [reportTab, setReportTab] = useState<
+    'gstr1' | 'gstr3b' | 'hsn' | 'inventory' | 'aging' | 'statements'
+  >('gstr1');
   const [monthFilter, setMonthFilter] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -125,6 +136,29 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
     });
   }, [customers, filteredInvoices]);
 
+  const customerStatements = useMemo(() => {
+    return customers.map((c) =>
+      buildCustomerStatement({
+        customer: c,
+        invoices,
+        payments,
+        fromDate,
+        toDate,
+      }),
+    );
+  }, [customers, invoices, payments, fromDate, toDate]);
+
+  const supplierStatements = useMemo(() => {
+    return extractUniqueSuppliers(purchases).map((s) =>
+      buildSupplierStatement({
+        supplierKey: s.key,
+        purchases,
+        fromDate,
+        toDate,
+      }),
+    );
+  }, [purchases, fromDate, toDate]);
+
   const handleExportGstr1 = () => {
     const fileName = exportGstr1SummaryCsv({
       invoices: filteredInvoices,
@@ -185,6 +219,31 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
         ]),
       ]);
       onNotify?.('Exported inventory-valuation-report.csv');
+    } else if (reportTab === 'statements') {
+      downloadExcelCsv('ledger-account-statements-summary.csv', [
+        ['Type', 'Party Name', 'GSTIN', 'Transactions', 'Opening Balance', 'Total Debit', 'Total Credit', 'Closing Balance'],
+        ...customerStatements.map((s) => [
+          'Customer',
+          s.partyName,
+          s.partyGstin || 'URD',
+          s.entries.length,
+          `${s.openingBalance}${s.openingBalanceSide ? ` ${s.openingBalanceSide}` : ''}`,
+          s.totalDebit,
+          s.totalCredit,
+          `${s.closingBalance}${s.closingBalanceSide ? ` ${s.closingBalanceSide}` : ''}`,
+        ]),
+        ...supplierStatements.map((s) => [
+          'Supplier',
+          s.partyName,
+          s.partyGstin || 'URD',
+          s.entries.length,
+          `${s.openingBalance}${s.openingBalanceSide ? ` ${s.openingBalanceSide}` : ''}`,
+          s.totalDebit,
+          s.totalCredit,
+          `${s.closingBalance}${s.closingBalanceSide ? ` ${s.closingBalanceSide}` : ''}`,
+        ]),
+      ]);
+      onNotify?.('Exported ledger-account-statements-summary.csv');
     } else {
       downloadExcelCsv('customer-receivables-aging.csv', [
         ['Customer', 'GSTIN', 'Invoices', 'Billed', 'Paid', 'Balance Due', 'Overdue'],
@@ -241,6 +300,7 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
               { id: 'hsn', label: 'HSN Summary' },
               { id: 'inventory', label: 'Inventory Valuation' },
               { id: 'aging', label: 'Receivables Aging' },
+              { id: 'statements', label: 'Ledger Statements (PDF)' },
             ].map((t) => (
               <button
                 key={t.id}
@@ -699,6 +759,148 @@ export const ReportsView: React.FC<ReportsViewProps> = ({
                 )}
               </tbody>
             </table>
+          )}
+
+          {reportTab === 'statements' && (
+            <div className="divide-y divide-slate-200 text-xs">
+              <div className="p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h3 className="text-xs font-semibold text-slate-900">
+                      Customer Account Statements (Receivables)
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Invoices appear as Debit and payments received as Credit with running Dr/Cr balance.
+                    </p>
+                  </div>
+                </div>
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                      <th className="px-4 py-2 font-semibold">Customer</th>
+                      <th className="px-4 py-2 font-semibold">GSTIN</th>
+                      <th className="px-4 py-2 font-semibold text-right">Entries</th>
+                      <th className="px-4 py-2 font-semibold text-right">Debit</th>
+                      <th className="px-4 py-2 font-semibold text-right">Credit</th>
+                      <th className="px-4 py-2 font-semibold text-right">Closing Balance</th>
+                      <th className="px-4 py-2 font-semibold text-right">Statement</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {customerStatements.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                          No customers found.
+                        </td>
+                      </tr>
+                    ) : (
+                      customerStatements.map((s) => (
+                        <tr key={s.partyId} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-2.5 font-medium text-slate-900">{s.partyName}</td>
+                          <td className="px-4 py-2.5 font-mono text-slate-600">
+                            {s.partyGstin || 'Unregistered'}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                            {s.entries.length}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                            {formatINR(s.totalDebit)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-700">
+                            {formatINR(s.totalCredit)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                            {formatINR(s.closingBalance)}
+                            {s.closingBalanceSide ? ` ${s.closingBalanceSide}` : ''}
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            {onOpenStatement && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenStatement('customer', s.partyId)}
+                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-50 whitespace-nowrap"
+                              >
+                                <FileText className="h-3 w-3" />
+                                PDF Statement
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h3 className="text-xs font-semibold text-slate-900">
+                      Supplier Account Statements (Payables)
+                    </h3>
+                    <p className="text-[11px] text-slate-500">
+                      Purchase bills appear as Credit and payments made as Debit with running Cr/Dr balance.
+                    </p>
+                  </div>
+                </div>
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
+                      <th className="px-4 py-2 font-semibold">Supplier</th>
+                      <th className="px-4 py-2 font-semibold">GSTIN</th>
+                      <th className="px-4 py-2 font-semibold text-right">Entries</th>
+                      <th className="px-4 py-2 font-semibold text-right">Debit</th>
+                      <th className="px-4 py-2 font-semibold text-right">Credit</th>
+                      <th className="px-4 py-2 font-semibold text-right">Closing Balance</th>
+                      <th className="px-4 py-2 font-semibold text-right">Statement</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {supplierStatements.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
+                          No suppliers found.
+                        </td>
+                      </tr>
+                    ) : (
+                      supplierStatements.map((s) => (
+                        <tr key={s.partyId} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-2.5 font-medium text-slate-900">{s.partyName}</td>
+                          <td className="px-4 py-2.5 font-mono text-slate-600">
+                            {s.partyGstin || 'Unregistered'}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                            {s.entries.length}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-emerald-700">
+                            {formatINR(s.totalDebit)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums">
+                            {formatINR(s.totalCredit)}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                            {formatINR(s.closingBalance)}
+                            {s.closingBalanceSide ? ` ${s.closingBalanceSide}` : ''}
+                          </td>
+                          <td className="px-4 py-2.5 text-right">
+                            {onOpenStatement && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenStatement('supplier', s.partyId)}
+                                className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-50 whitespace-nowrap"
+                              >
+                                <FileText className="h-3 w-3" />
+                                PDF Statement
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           )}
         </div>
       </div>
