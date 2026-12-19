@@ -1,22 +1,26 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, Eye } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Bell, Eye, MessageCircle } from 'lucide-react';
 import { StatusText } from './StatusText';
 import {
   formatINR,
   round2,
+  type Customer,
   type InventoryItem,
   type Invoice,
   type PaymentRecord,
   type SalesOrder,
 } from '../types/ledger';
+import { computeLowStockAlerts, computePaymentReminders } from '../utils/alerts';
 
 interface DashboardViewProps {
   invoices: Invoice[];
   orders: SalesOrder[];
   items: InventoryItem[];
   payments: PaymentRecord[];
+  customers?: Customer[];
   onPreviewInvoice: (invoice: Invoice) => void;
-  onNavigate: (view: 'invoices' | 'orders' | 'inventory' | 'reports') => void;
+  onOpenWhatsAppReminder?: (invoice: Invoice) => void;
+  onNavigate: (view: 'invoices' | 'orders' | 'inventory' | 'reports' | 'alerts') => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -24,7 +28,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   orders,
   items,
   payments,
+  customers = [],
   onPreviewInvoice,
+  onOpenWhatsAppReminder,
   onNavigate,
 }) => {
   const [hoveredMonth, setHoveredMonth] = useState<string | null>(null);
@@ -95,12 +101,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     [monthlySeries],
   );
 
-  const lowStockItems = useMemo(
+  const lowStockAlerts = useMemo(() => computeLowStockAlerts(items), [items]);
+  const lowStockItems = useMemo(() => lowStockAlerts.map((a) => a.item), [lowStockAlerts]);
+  const paymentReminders = useMemo(
     () =>
-      items
-        .filter((i) => i.category !== 'Services' && i.stockQty <= i.reorderLevel)
-        .sort((a, b) => a.stockQty - b.stockQty),
-    [items],
+      computePaymentReminders(invoices, customers).filter(
+        (r) => r.bucket === 'overdue' || r.bucket === 'due-soon',
+      ),
+    [invoices, customers],
   );
 
   const topItems = useMemo(() => {
@@ -166,6 +174,95 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
       </div>
+
+      {(lowStockAlerts.length > 0 || paymentReminders.length > 0) && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {paymentReminders.length > 0 && (
+            <div className="rounded-xl border border-red-200 bg-red-50/40 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-red-800">
+                  <Bell className="h-3.5 w-3.5" />
+                  Payment Reminders ({paymentReminders.length})
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('alerts')}
+                  className="text-xs font-medium text-red-800 hover:underline"
+                >
+                  View all
+                </button>
+              </div>
+              <ul className="mt-2.5 divide-y divide-red-200/70 text-xs">
+                {paymentReminders.slice(0, 3).map((r) => (
+                  <li key={r.invoice.id} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-slate-900">
+                        {r.invoice.customerName} ·{' '}
+                        <span className="font-mono">{r.invoice.invoiceNumber}</span>
+                      </div>
+                      <div className="text-[11px] text-red-700">
+                        {r.dueLabel} · Due {r.invoice.dueDate}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-mono font-semibold tabular-nums text-slate-900">
+                        {formatINR(r.balanceDue)}
+                      </span>
+                      {onOpenWhatsAppReminder && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenWhatsAppReminder(r.invoice)}
+                          className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-white px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-50"
+                        >
+                          <MessageCircle className="h-3 w-3" />
+                          Remind
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {lowStockAlerts.length > 0 && (
+            <div className="rounded-xl border border-amber-200 bg-amber-50/40 p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Low Stock Alerts ({lowStockAlerts.length})
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('alerts')}
+                  className="text-xs font-medium text-amber-900 hover:underline"
+                >
+                  Open reorder list
+                </button>
+              </div>
+              <ul className="mt-2.5 divide-y divide-amber-200/70 text-xs">
+                {lowStockAlerts.slice(0, 3).map((a) => (
+                  <li key={a.item.id} className="flex items-center justify-between gap-3 py-2 first:pt-0 last:pb-0">
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-slate-900">{a.item.name}</div>
+                      <div className="font-mono text-[11px] text-amber-800">
+                        {a.item.sku} · Reorder at {a.item.reorderLevel} {a.item.unit}
+                      </div>
+                    </div>
+                    <span
+                      className={`font-mono font-semibold tabular-nums shrink-0 ${
+                        a.severity === 'out' ? 'text-red-700' : 'text-amber-800'
+                      }`}
+                    >
+                      {a.item.stockQty <= 0 ? 'Out of stock' : `${a.item.stockQty} ${a.item.unit} left`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-5">

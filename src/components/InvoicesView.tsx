@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Bell,
   CreditCard,
   Download,
   Eye,
@@ -32,6 +33,7 @@ interface InvoicesViewProps {
   onPreviewInvoice: (invoice: Invoice) => void;
   onOpenEwayBill: (invoice: Invoice) => void;
   onOpenWhatsApp: (invoice: Invoice) => void;
+  onSendReminder?: (invoice: Invoice) => void;
   onDownloadSinglePdf: (invoice: Invoice) => Promise<void>;
   onDownloadQuadPdf: (invoice: Invoice) => Promise<void>;
   onOpenBankBranding?: () => void;
@@ -55,6 +57,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   onPreviewInvoice,
   onOpenEwayBill,
   onOpenWhatsApp,
+  onSendReminder,
   onDownloadSinglePdf,
   onDownloadQuadPdf,
   onOpenBankBranding,
@@ -357,6 +360,17 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                                 >
                                   <Truck className="h-3 w-3 text-blue-700" />
                                   E-Way Bill
+                                </button>
+                              )}
+                              {balance > 0 && onSendReminder && inv.status !== 'Draft' && (
+                                <button
+                                  type="button"
+                                  onClick={() => onSendReminder(inv)}
+                                  title="Send Payment Reminder"
+                                  className="inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 hover:bg-amber-100 whitespace-nowrap"
+                                >
+                                  <Bell className="h-3 w-3" />
+                                  Remind
                                 </button>
                               )}
                               {balance > 0 && (

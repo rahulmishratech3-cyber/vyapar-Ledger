@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   BarChart3,
+  Bell,
   ClipboardList,
   FileSpreadsheet,
   FileText,
@@ -41,6 +42,7 @@ import {
   updateOrderStatusLocal,
   type LocalLedgerSnapshot,
 } from './local/sqliteDb';
+import { AlertsView } from './components/AlertsView';
 import { CustomersView } from './components/CustomersView';
 import { DashboardView } from './components/DashboardView';
 import { DispatchModal } from './components/DispatchModal';
@@ -57,6 +59,7 @@ import { PurchasesView } from './components/PurchasesView';
 import { ReportsView } from './components/ReportsView';
 import { SettingsSyncView } from './components/SettingsSyncView';
 import { WhatsAppShareModal } from './components/WhatsAppShareModal';
+import { computeLowStockAlerts, computePaymentReminders } from './utils/alerts';
 import { downloadInvoicePdf } from './utils/invoicePdf';
 import type {
   Invoice,
@@ -70,6 +73,7 @@ import type {
 type NavKey =
   | 'dashboard'
   | 'invoices'
+  | 'alerts'
   | 'orders'
   | 'dispatches'
   | 'purchases'
@@ -81,6 +85,7 @@ type NavKey =
 const NAV_ITEMS: Array<{ id: NavKey; label: string; icon: typeof LayoutDashboard }> = [
   { id: 'dashboard', label: 'Analytics', icon: LayoutDashboard },
   { id: 'invoices', label: 'GST Invoices', icon: FileText },
+  { id: 'alerts', label: 'Alerts & Reminders', icon: Bell },
   { id: 'orders', label: 'Sales Orders', icon: ClipboardList },
   { id: 'dispatches', label: 'Dispatch & Pending', icon: Truck },
   { id: 'purchases', label: 'Purchases', icon: Receipt },
@@ -108,7 +113,10 @@ export default function App() {
   } | null>(null);
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
   const [ewayBillInvoice, setEwayBillInvoice] = useState<Invoice | null>(null);
-  const [whatsAppInvoice, setWhatsAppInvoice] = useState<Invoice | null>(null);
+  const [whatsAppState, setWhatsAppState] = useState<{
+    invoice: Invoice;
+    template?: 'standard' | 'reminder';
+  } | null>(null);
   const [purchaseModal, setPurchaseModal] = useState<{
     open: boolean;
     purchase: PurchaseBill | null;
@@ -420,6 +428,11 @@ export default function App() {
   const nextDispatchNumber = `DC-2026-${String(uniqueDispatchNumbers + 1).padStart(4, '0')}`;
 
   const currentNavItem = NAV_ITEMS.find((n) => n.id === activeNav) ?? NAV_ITEMS[0];
+  const lowStockAlertCount = computeLowStockAlerts(snapshot.items).length;
+  const urgentPaymentCount = computePaymentReminders(snapshot.invoices, snapshot.customers).filter(
+    (r) => r.bucket === 'overdue' || r.bucket === 'due-soon',
+  ).length;
+  const totalAlertCount = lowStockAlertCount + urgentPaymentCount;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
@@ -469,7 +482,16 @@ export default function App() {
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex-1 text-left">{item.label}</span>
+                {item.id === 'alerts' && totalAlertCount > 0 && (
+                  <span
+                    className={`font-mono text-[11px] font-semibold tabular-nums ${
+                      active ? 'text-amber-300' : 'text-amber-700'
+                    }`}
+                  >
+                    {totalAlertCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -518,6 +540,20 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setActiveNav('alerts')}
+              title="Low Stock Alerts & Payment Reminders"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 hover:text-slate-900 whitespace-nowrap shrink-0"
+            >
+              <Bell className={`h-3.5 w-3.5 ${totalAlertCount > 0 ? 'text-amber-600' : 'text-slate-500'}`} />
+              <span className="hidden sm:inline">Alerts</span>
+              {totalAlertCount > 0 && (
+                <span className="font-mono font-semibold tabular-nums text-amber-700">
+                  {totalAlertCount}
+                </span>
+              )}
+            </button>
             {user ? (
               <button
                 type="button"
@@ -565,8 +601,28 @@ export default function App() {
               orders={snapshot.orders}
               items={snapshot.items}
               payments={snapshot.payments}
+              customers={snapshot.customers}
               onPreviewInvoice={(inv) => setPreviewInvoice(inv)}
+              onOpenWhatsAppReminder={(inv) => setWhatsAppState({ invoice: inv, template: 'reminder' })}
               onNavigate={(v) => setActiveNav(v)}
+            />
+          )}
+
+          {activeNav === 'alerts' && (
+            <AlertsView
+              items={snapshot.items}
+              invoices={snapshot.invoices}
+              customers={snapshot.customers}
+              profile={snapshot.profile}
+              onOpenWhatsAppReminder={(inv) => setWhatsAppState({ invoice: inv, template: 'reminder' })}
+              onQuickRestock={async (itemId, qty, note) => {
+                await adjustItemStock(itemId, qty, 'RESTOCK', note);
+                refreshSnapshot();
+                showToast(`Restocked +${qty} units.`);
+              }}
+              onOpenNewPurchase={() => setPurchaseModal({ open: true, purchase: null })}
+              onOpenInvoices={() => setActiveNav('invoices')}
+              onNotify={(msg) => showToast(msg)}
             />
           )}
 
@@ -579,7 +635,8 @@ export default function App() {
               onEditInvoice={(inv) => setEditorModal({ mode: 'invoice', invoice: inv })}
               onPreviewInvoice={(inv) => setPreviewInvoice(inv)}
               onOpenEwayBill={(inv) => setEwayBillInvoice(inv)}
-              onOpenWhatsApp={(inv) => setWhatsAppInvoice(inv)}
+              onOpenWhatsApp={(inv) => setWhatsAppState({ invoice: inv })}
+              onSendReminder={(inv) => setWhatsAppState({ invoice: inv, template: 'reminder' })}
               onDownloadSinglePdf={async (inv) => {
                 const fileName = await downloadInvoicePdf({
                   invoice: inv,
@@ -707,8 +764,11 @@ export default function App() {
           {activeNav === 'reports' && (
             <ReportsView
               invoices={snapshot.invoices}
+              purchases={snapshot.purchases}
               items={snapshot.items}
               customers={snapshot.customers}
+              profile={snapshot.profile}
+              onNotify={(msg) => showToast(msg)}
             />
           )}
 
@@ -785,18 +845,19 @@ export default function App() {
           }}
           onOpenWhatsApp={(inv) => {
             setPreviewInvoice(null);
-            setWhatsAppInvoice(inv);
+            setWhatsAppState({ invoice: inv });
           }}
           onNotify={(msg) => showToast(msg)}
         />
       )}
 
-      {whatsAppInvoice && (
+      {whatsAppState && (
         <WhatsAppShareModal
-          invoice={whatsAppInvoice}
+          invoice={whatsAppState.invoice}
           profile={snapshot.profile}
-          customer={snapshot.customers.find((c) => c.id === whatsAppInvoice.customerId)}
-          onClose={() => setWhatsAppInvoice(null)}
+          customer={snapshot.customers.find((c) => c.id === whatsAppState.invoice.customerId)}
+          initialTemplate={whatsAppState.template}
+          onClose={() => setWhatsAppState(null)}
           onDownloadSinglePdf={async (inv) => {
             const fileName = await downloadInvoicePdf({
               invoice: inv,

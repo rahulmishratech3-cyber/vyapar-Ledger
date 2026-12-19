@@ -6,6 +6,7 @@ interface WhatsAppShareModalProps {
   invoice: Invoice;
   profile: BusinessProfile;
   customer?: Customer;
+  initialTemplate?: TemplateKey;
   onClose: () => void;
   onDownloadSinglePdf: (invoice: Invoice) => Promise<void>;
   onDownloadQuadPdf: (invoice: Invoice) => Promise<void>;
@@ -132,16 +133,18 @@ export const WhatsAppShareModal: React.FC<WhatsAppShareModalProps> = ({
   invoice,
   profile,
   customer,
+  initialTemplate,
   onClose,
   onDownloadSinglePdf,
   onDownloadQuadPdf,
 }) => {
   const defaultTemplate: TemplateKey =
-    invoice.status === 'Paid'
+    initialTemplate ??
+    (invoice.status === 'Paid'
       ? 'receipt'
       : invoice.status === 'Overdue' || invoice.status === 'Partial'
         ? 'reminder'
-        : 'standard';
+        : 'standard');
 
   const [template, setTemplate] = useState<TemplateKey>(defaultTemplate);
   const [phoneInput, setPhoneInput] = useState(customer?.phone ?? '');
