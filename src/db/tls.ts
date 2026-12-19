@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import tls from 'tls';
 
 const MAX_CA_CERT_BYTES = 64 * 1024;
@@ -5,7 +7,7 @@ const MAX_CA_CERT_BYTES = 64 * 1024;
 /**
  * Normalizes a PEM CA certificate supplied via file upload or environment variable.
  * Supports raw multiline PEM, quoted values, CRLF line endings, literal "\n" escapes,
- * and base64-encoded PEM strings (common in Vercel/CI environment variable UIs).
+ * indented lines, and base64-encoded PEM strings (common in Vercel/CI dashboards).
  */
 export function normalizeCaCert(raw?: string): string | undefined {
   if (!raw || typeof raw !== 'string') return undefined;
@@ -39,6 +41,13 @@ export function normalizeCaCert(raw?: string): string | undefined {
     }
   }
 
+  // Trim per-line whitespace introduced by dashboard copy-paste
+  value = value
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+    .join('\n');
+
   if (value.length > MAX_CA_CERT_BYTES) {
     throw new Error('INVALID_URL:CA certificate file is too large (max 64 KB).');
   }
@@ -53,6 +62,53 @@ export function normalizeCaCert(raw?: string): string | undefined {
   }
 
   return value;
+}
+
+/**
+ * Loads the configured CA certificate from env var or an optional local certificate file.
+ * Checks DATABASE_SSL_CA, DATABASE_SSL_CA_PATH, ./certs/prod-ca-2021.crt, and ./prod-ca-2021.crt.
+ */
+export function loadConfiguredCaCert(): string | undefined {
+  const inlineEnv = process.env['DATABASE_SSL_CA']?.trim();
+  if (inlineEnv) {
+    return inlineEnv;
+  }
+
+  const candidatePaths: string[] = [];
+  const explicitPath = process.env['DATABASE_SSL_CA_PATH']?.trim();
+  if (explicitPath) {
+    candidatePaths.push(path.resolve(process.cwd(), explicitPath));
+  }
+  candidatePaths.push(
+    path.resolve(process.cwd(), 'certs', 'prod-ca-2021.crt'),
+    path.resolve(process.cwd(), 'prod-ca-2021.crt'),
+  );
+
+  for (const certPath of candidatePaths) {
+    try {
+      if (fs.existsSync(certPath) && fs.statSync(certPath).isFile()) {
+        const content = fs.readFileSync(certPath, 'utf8').trim();
+        if (content) return content;
+      }
+    } catch {
+      // Ignore unreadable optional cert path and continue
+    }
+  }
+
+  return undefined;
+}
+
+function readNodeExtraCaCert(): string | undefined {
+  const extraPath = process.env['NODE_EXTRA_CA_CERTS']?.trim();
+  if (!extraPath) return undefined;
+  try {
+    if (fs.existsSync(extraPath) && fs.statSync(extraPath).isFile()) {
+      return fs.readFileSync(extraPath, 'utf8').trim() || undefined;
+    }
+  } catch {
+    // Ignore unreadable runtime extra CA path
+  }
+  return undefined;
 }
 
 export function stripConflictingSslParams(parsedUrl: URL): string {
@@ -73,8 +129,11 @@ export function buildVerifiedTlsOptions(rawCaCert?: string): {
   if (!caCert) {
     return { rejectUnauthorized: true };
   }
+  const extraCa = readNodeExtraCaCert();
+  const caList = extraCa ? [...tls.rootCertificates, extraCa, caCert] : [...tls.rootCertificates, caCert];
   return {
     rejectUnauthorized: true,
-    ca: [...tls.rootCertificates, caCert],
+    ca: caList,
   };
 }
+

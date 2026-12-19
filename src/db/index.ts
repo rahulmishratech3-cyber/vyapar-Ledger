@@ -2,10 +2,32 @@ import 'dotenv/config';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import * as schema from './schema.ts';
-import { buildVerifiedTlsOptions, stripConflictingSslParams } from './tls.ts';
+import { buildVerifiedTlsOptions, loadConfiguredCaCert, stripConflictingSslParams } from './tls.ts';
 
 declare global {
   var _postgresPool: Pool | undefined;
+}
+
+function createFailingPool(message: string): Pool {
+  const err = new Error(message);
+  const pool = new Pool({ max: 0, idleTimeoutMillis: 1 });
+  pool.connect = ((...args: unknown[]) => {
+    const maybeCb = args[args.length - 1];
+    if (typeof maybeCb === 'function') {
+      (maybeCb as (e: Error) => void)(err);
+      return;
+    }
+    return Promise.reject(err);
+  }) as Pool['connect'];
+  pool.query = ((...args: unknown[]) => {
+    const maybeCb = args[args.length - 1];
+    if (typeof maybeCb === 'function') {
+      (maybeCb as (e: Error) => void)(err);
+      return;
+    }
+    return Promise.reject(err);
+  }) as Pool['query'];
+  return pool;
 }
 
 export const createPool = () => {
@@ -18,7 +40,21 @@ export const createPool = () => {
       } catch {
         // Leave connectionString as-is so pg reports any malformed URL clearly
       }
-      const ssl = buildVerifiedTlsOptions(process.env['DATABASE_SSL_CA']);
+
+      let ssl: { rejectUnauthorized: true; ca?: string[] };
+      try {
+        ssl = buildVerifiedTlsOptions(loadConfiguredCaCert());
+      } catch (error) {
+        const rawMsg = error instanceof Error ? error.message : 'Invalid DATABASE_SSL_CA value.';
+        const cleanMsg = rawMsg.startsWith('INVALID_URL:')
+          ? rawMsg.slice('INVALID_URL:'.length)
+          : rawMsg;
+        const friendlyMsg = `Invalid DATABASE_SSL_CA environment variable: ${cleanMsg}`;
+        console.error(friendlyMsg);
+        global._postgresPool = createFailingPool(friendlyMsg);
+        return global._postgresPool;
+      }
+
       global._postgresPool = new Pool({
         connectionString: cleanUrl,
         ssl,
@@ -45,3 +81,4 @@ export const createPool = () => {
 
 const pool = createPool();
 export const db = drizzle(pool, { schema });
+

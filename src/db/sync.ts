@@ -131,13 +131,24 @@ export async function upsertUserAndEnsureWorkspace(
     return result;
   } catch (error) {
     console.error('Database user/workspace sync failed:', error);
+    const causeCode =
+      error instanceof Error &&
+      typeof error.cause === 'object' &&
+      error.cause !== null &&
+      'code' in error.cause
+        ? String((error.cause as { code?: unknown }).code ?? '')
+        : '';
     const causeMsg =
       error instanceof Error
-        ? `${error.message} ${error.cause instanceof Error ? error.cause.message : ''}`
+        ? `${error.message} ${error.cause instanceof Error ? error.cause.message : ''} ${causeCode}`
         : '';
-    if (/self-signed certificate|unable to verify|SELF_SIGNED_CERT_IN_CHAIN/i.test(causeMsg)) {
+    if (
+      /self-signed certificate|unable to verify|SELF_SIGNED_CERT_IN_CHAIN|UNABLE_TO_VERIFY_LEAF_SIGNATURE|DEPTH_ZERO_SELF_SIGNED_CERT/i.test(
+        causeMsg,
+      )
+    ) {
       throw new Error(
-        'Database TLS certificate verification failed. Set DATABASE_SSL_CA to the contents of your Supabase prod-ca-2021.crt certificate (or base64-encoded PEM) in your environment variables.',
+        'Database TLS certificate verification failed. Set DATABASE_SSL_CA to the contents of your Supabase prod-ca-2021.crt certificate (or base64-encoded PEM), or add certs/prod-ca-2021.crt to the project.',
         { cause: error },
       );
     }
@@ -717,7 +728,11 @@ export async function syncWorkspaceDelta(
       changes,
     };
   } catch (error) {
-    if (error instanceof Error && error.message === 'UNAUTHORIZED_WORKSPACE') {
+    if (
+      error instanceof Error &&
+      (error.message === 'UNAUTHORIZED_WORKSPACE' ||
+        error.message.includes('Database TLS certificate verification failed'))
+    ) {
       throw error;
     }
     console.error('Cloud SQL delta sync failed:', error);
