@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Download,
+  FileSpreadsheet,
   PackageCheck,
   Plus,
   Search,
@@ -26,6 +27,7 @@ interface DispatchTrackerViewProps {
     orderItemId?: string | null;
   }) => void;
   onDeleteDispatch: (dispatchId: string) => Promise<void>;
+  onOpenImport?: () => void;
 }
 
 type TrackerTab = 'customers' | 'pending_items' | 'challans';
@@ -74,6 +76,7 @@ export const DispatchTrackerView: React.FC<DispatchTrackerViewProps> = ({
   initialCustomerFilter = '',
   onOpenRecordDispatch,
   onDeleteDispatch,
+  onOpenImport,
 }) => {
   const [activeTab, setActiveTab] = useState<TrackerTab>('customers');
   const [customerFilter, setCustomerFilter] = useState<string>(initialCustomerFilter);
@@ -398,6 +401,17 @@ export const DispatchTrackerView: React.FC<DispatchTrackerViewProps> = ({
                 className="w-52 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
               />
             </div>
+
+            {onOpenImport && (
+              <button
+                type="button"
+                onClick={onOpenImport}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                Import Excel
+              </button>
+            )}
 
             <button
               type="button"

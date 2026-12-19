@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pencil, Plus, Search, Truck, Users, X } from 'lucide-react';
+import { FileSpreadsheet, Pencil, Plus, Search, Truck, Users, X } from 'lucide-react';
 import {
   formatINR,
   getStateName,
@@ -18,6 +18,7 @@ interface CustomersViewProps {
   dispatches?: DispatchRecord[];
   onSaveCustomer: (c: Omit<Customer, 'updatedAt' | 'deletedAt' | 'version'>) => Promise<void>;
   onViewDispatches?: (customerId: string) => void;
+  onOpenImport?: () => void;
 }
 
 export const CustomersView: React.FC<CustomersViewProps> = ({
@@ -27,6 +28,7 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
   dispatches = [],
   onSaveCustomer,
   onViewDispatches,
+  onOpenImport,
 }) => {
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Customer | null>(null);
@@ -174,6 +176,16 @@ export const CustomersView: React.FC<CustomersViewProps> = ({
               className="w-60 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
             />
           </div>
+          {onOpenImport && (
+            <button
+              type="button"
+              onClick={onOpenImport}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+              Import Excel
+            </button>
+          )}
           <button
             type="button"
             onClick={openNew}

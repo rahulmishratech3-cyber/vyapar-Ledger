@@ -48,6 +48,7 @@ import { DashboardView } from './components/DashboardView';
 import { DispatchModal } from './components/DispatchModal';
 import { DispatchTrackerView } from './components/DispatchTrackerView';
 import { EwayBillModal } from './components/EwayBillModal';
+import { ExcelImportModal } from './components/ExcelImportModal';
 import { LineEditorModal } from './components/InvoiceModal';
 import { InvoicePreviewModal } from './components/InvoicePreviewModal';
 import { InvoicesView } from './components/InvoicesView';
@@ -60,6 +61,7 @@ import { ReportsView } from './components/ReportsView';
 import { SettingsSyncView } from './components/SettingsSyncView';
 import { WhatsAppShareModal } from './components/WhatsAppShareModal';
 import { computeLowStockAlerts, computePaymentReminders } from './utils/alerts';
+import type { ImportEntityKey } from './utils/excelImport';
 import { downloadInvoicePdf } from './utils/invoicePdf';
 import type {
   Invoice,
@@ -128,6 +130,7 @@ export default function App() {
     orderItemId?: string | null;
   }>({ open: false });
   const [dispatchCustomerFilter, setDispatchCustomerFilter] = useState<string>('');
+  const [excelImportTarget, setExcelImportTarget] = useState<ImportEntityKey | null>(null);
 
   const syncInFlightRef = useRef(false);
   const pendingAutoSyncRef = useRef(false);
@@ -387,12 +390,13 @@ export default function App() {
     copy.set(bytes);
     const blob = new Blob([copy], { type: 'application/x-sqlite3' });
     const url = URL.createObjectURL(blob);
+    const fileName = `vyaparledger-backup-${new Date().toISOString().slice(0, 10)}.db`;
     const a = document.createElement('a');
     a.href = url;
-    a.download = `vyaparledger-backup-${new Date().toISOString().slice(0, 10)}.sqlite`;
+    a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
-    showToast('Exported ledger backup.');
+    showToast(`Downloaded database backup (${fileName}).`);
   };
 
   if (initError) {
@@ -656,6 +660,7 @@ export default function App() {
                 showToast(`Downloaded ${fileName} (4 copies)`);
               }}
               onOpenBankBranding={() => setActiveNav('settings')}
+              onOpenImport={(target) => setExcelImportTarget(target)}
               onRecordPayment={async (input) => {
                 await recordPaymentLocal(input);
                 refreshSnapshot();
@@ -688,6 +693,7 @@ export default function App() {
                   orderId: ord.id,
                 })
               }
+              onOpenImport={() => setExcelImportTarget('sales_orders')}
             />
           )}
 
@@ -710,6 +716,7 @@ export default function App() {
                 refreshSnapshot();
                 showToast('Dispatch record deleted.');
               }}
+              onOpenImport={() => setExcelImportTarget('dispatches')}
             />
           )}
 
@@ -723,6 +730,7 @@ export default function App() {
                 refreshSnapshot();
                 showToast('Supplier payment recorded.');
               }}
+              onOpenImport={() => setExcelImportTarget('purchases')}
             />
           )}
 
@@ -740,6 +748,7 @@ export default function App() {
                 refreshSnapshot();
                 showToast('Stock movement logged.');
               }}
+              onOpenImport={(target) => setExcelImportTarget(target)}
             />
           )}
 
@@ -758,6 +767,7 @@ export default function App() {
                 setDispatchCustomerFilter(customerId);
                 setActiveNav('dispatches');
               }}
+              onOpenImport={() => setExcelImportTarget('customers')}
             />
           )}
 
@@ -801,6 +811,7 @@ export default function App() {
                 refreshSnapshot({ skipAutoSync: true });
                 showToast('All local ledger data cleared.');
               }}
+              onOpenExcelImport={(target) => setExcelImportTarget(target ?? 'all')}
             />
           )}
         </main>
@@ -929,6 +940,25 @@ export default function App() {
                 lines.length === 1 ? 'item' : 'items'
               }).`,
             );
+          }}
+        />
+      )}
+
+      {excelImportTarget !== null && (
+        <ExcelImportModal
+          initialEntity={excelImportTarget}
+          existing={{
+            profile: snapshot.profile,
+            customers: snapshot.customers,
+            items: snapshot.items,
+            orders: snapshot.orders,
+            invoices: snapshot.invoices,
+            purchases: snapshot.purchases,
+          }}
+          onClose={() => setExcelImportTarget(null)}
+          onImported={(msg) => {
+            refreshSnapshot();
+            showToast(msg);
           }}
         />
       )}

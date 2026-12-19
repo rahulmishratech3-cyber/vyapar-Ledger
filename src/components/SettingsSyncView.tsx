@@ -6,6 +6,7 @@ import {
   Copy,
   Database,
   Download,
+  FileSpreadsheet,
   Image as ImageIcon,
   Landmark,
   LogIn,
@@ -45,6 +46,7 @@ interface SettingsSyncViewProps {
   onDownloadBackup: () => void;
   onBackupRestored: (message: string, opts?: { skipAutoSync?: boolean }) => void;
   onResetLocalData: () => Promise<void>;
+  onOpenExcelImport?: (target?: 'all') => void;
 }
 
 async function compressLogoFile(file: File): Promise<string> {
@@ -98,6 +100,7 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
   onDownloadBackup,
   onBackupRestored,
   onResetLocalData,
+  onOpenExcelImport,
 }) => {
   const [legalName, setLegalName] = useState(profile.legalName);
   const [tradeName, setTradeName] = useState(profile.tradeName);
@@ -849,6 +852,24 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
             or export portable backups.
           </p>
           <div className="space-y-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={onDownloadBackup}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Backup Now (.db)
+              </button>
+              <button
+                type="button"
+                onClick={() => setBackupModalTab('file')}
+                className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Upload className="h-3.5 w-3.5 text-blue-700" />
+                Restore (.db / .json)
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => setBackupModalTab('external')}
@@ -857,14 +878,16 @@ export const SettingsSyncView: React.FC<SettingsSyncViewProps> = ({
               <CloudDownload className="h-3.5 w-3.5" />
               Push / Restore PostgreSQL &amp; Supabase
             </button>
-            <button
-              type="button"
-              onClick={() => setBackupModalTab('file')}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
-            >
-              <Upload className="h-3.5 w-3.5 text-blue-700" />
-              Restore from Backup File (.json)
-            </button>
+            {onOpenExcelImport && (
+              <button
+                type="button"
+                onClick={() => onOpenExcelImport('all')}
+                className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-emerald-300 bg-emerald-50 px-4 py-2 text-xs font-medium text-emerald-900 hover:bg-emerald-100"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                Import from Excel / CSV (All Data &amp; Templates)
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setBackupModalTab('export')}

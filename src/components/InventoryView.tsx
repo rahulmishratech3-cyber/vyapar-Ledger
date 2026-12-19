@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowUpDown, Package, Pencil, Plus, Search, X } from 'lucide-react';
+import { ArrowUpDown, FileSpreadsheet, Package, Pencil, Plus, Search, X } from 'lucide-react';
 import { StatusText } from './StatusText';
 import {
   formatINR,
@@ -20,6 +20,7 @@ interface InventoryViewProps {
     movementType: StockMovementType,
     note: string,
   ) => Promise<void>;
+  onOpenImport?: (target: 'items' | 'stock_movements') => void;
 }
 
 export const InventoryView: React.FC<InventoryViewProps> = ({
@@ -27,6 +28,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
   movements,
   onSaveItem,
   onAdjustStock,
+  onOpenImport,
 }) => {
   const [tab, setTab] = useState<'catalog' | 'ledger'>('catalog');
   const [search, setSearch] = useState('');
@@ -246,6 +248,16 @@ export const InventoryView: React.FC<InventoryViewProps> = ({
                   className="w-56 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
                 />
               </div>
+            )}
+            {onOpenImport && (
+              <button
+                type="button"
+                onClick={() => onOpenImport(tab === 'ledger' ? 'stock_movements' : 'items')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                Import Excel
+              </button>
             )}
             <button
               type="button"

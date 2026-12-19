@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CreditCard, Pencil, Plus, Receipt, Search, X } from 'lucide-react';
+import { CreditCard, FileSpreadsheet, Pencil, Plus, Receipt, Search, X } from 'lucide-react';
 import { StatusText } from './StatusText';
 import { formatINR, round2, type PurchaseBill } from '../types/ledger';
 
@@ -8,6 +8,7 @@ interface PurchasesViewProps {
   onNewPurchase: () => void;
   onEditPurchase: (purchase: PurchaseBill) => void;
   onRecordPayment: (purchaseId: string, amount: number) => Promise<void>;
+  onOpenImport?: () => void;
 }
 
 const STATUS_TABS = ['All', 'Received', 'Partial', 'Paid', 'Draft'] as const;
@@ -17,6 +18,7 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
   onNewPurchase,
   onEditPurchase,
   onRecordPayment,
+  onOpenImport,
 }) => {
   const [statusFilter, setStatusFilter] = useState<(typeof STATUS_TABS)[number]>('All');
   const [search, setSearch] = useState('');
@@ -135,6 +137,17 @@ export const PurchasesView: React.FC<PurchasesViewProps> = ({
                 className="w-60 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
               />
             </div>
+
+            {onOpenImport && (
+              <button
+                type="button"
+                onClick={onOpenImport}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                Import Excel
+              </button>
+            )}
 
             <button
               type="button"

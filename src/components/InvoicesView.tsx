@@ -4,6 +4,7 @@ import {
   CreditCard,
   Download,
   Eye,
+  FileSpreadsheet,
   FileStack,
   FileText,
   Landmark,
@@ -37,6 +38,7 @@ interface InvoicesViewProps {
   onDownloadSinglePdf: (invoice: Invoice) => Promise<void>;
   onDownloadQuadPdf: (invoice: Invoice) => Promise<void>;
   onOpenBankBranding?: () => void;
+  onOpenImport?: (target: 'invoices' | 'payments') => void;
   onRecordPayment: (input: {
     invoiceId: string;
     paymentDate: string;
@@ -61,6 +63,7 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
   onDownloadSinglePdf,
   onDownloadQuadPdf,
   onOpenBankBranding,
+  onOpenImport,
   onRecordPayment,
 }) => {
   const [tab, setTab] = useState<'invoices' | 'payments'>('invoices');
@@ -200,6 +203,16 @@ export const InvoicesView: React.FC<InvoicesViewProps> = ({
                   className="w-60 rounded-lg border border-slate-300 bg-white py-1.5 pl-8 pr-3 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-700 focus:outline-none"
                 />
               </div>
+            )}
+            {onOpenImport && (
+              <button
+                type="button"
+                onClick={() => onOpenImport(tab === 'payments' ? 'payments' : 'invoices')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-700" />
+                Import Excel
+              </button>
             )}
             {onOpenBankBranding && (
               <button

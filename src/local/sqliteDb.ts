@@ -867,11 +867,20 @@ async function persistDb(db: Database): Promise<void> {
   await saveSqliteSnapshot(bytes);
 }
 
+let sqlJsModule: Awaited<ReturnType<typeof initSqlJs>> | null = null;
+
+async function getSqlJs() {
+  if (!sqlJsModule) {
+    sqlJsModule = await initSqlJs({
+      locateFile: () => '/sql-wasm.wasm',
+    });
+  }
+  return sqlJsModule;
+}
+
 export async function initLocalSqlite(): Promise<Database> {
   if (dbInstance) return dbInstance;
-  const SQL = await initSqlJs({
-    locateFile: () => '/sql-wasm.wasm',
-  });
+  const SQL = await getSqlJs();
   const saved = await loadSqliteSnapshot();
   dbInstance = saved ? new SQL.Database(saved) : new SQL.Database();
   createSchema(dbInstance);
@@ -2631,6 +2640,116 @@ export async function applyCloudSyncResponse(
 
 export function exportLocalSqliteFile(): Uint8Array {
   return getDb().export();
+}
+
+const SQLITE_HEADER = 'SQLite format 3\0';
+const BACKUP_TABLES: SyncEntityTable[] = [
+  'business_profiles',
+  'customers',
+  'items',
+  'sales_orders',
+  'sales_order_items',
+  'invoices',
+  'invoice_items',
+  'payments',
+  'stock_movements',
+  'purchases',
+  'purchase_items',
+  'dispatches',
+];
+
+export function isSqliteBinaryFile(bytes: Uint8Array): boolean {
+  if (bytes.byteLength < SQLITE_HEADER.length) return false;
+  for (let i = 0; i < SQLITE_HEADER.length; i++) {
+    if (bytes[i] !== SQLITE_HEADER.charCodeAt(i)) return false;
+  }
+  return true;
+}
+
+export interface ParsedSqliteDbBackup {
+  fileName: string;
+  sourceLabel: string;
+  exportedAt: string | null;
+  tables: Partial<Record<SyncEntityTable, Array<Record<string, unknown>>>>;
+  counts: Partial<Record<SyncEntityTable, number>>;
+  totalRecords: number;
+  skippedDeletedCount: number;
+}
+
+export async function parseSqliteDbBackup(
+  bytes: Uint8Array,
+  fileName: string,
+): Promise<ParsedSqliteDbBackup> {
+  if (bytes.byteLength === 0) {
+    throw new Error('The uploaded .db file is empty.');
+  }
+  if (bytes.byteLength > 50 * 1024 * 1024) {
+    throw new Error('The .db file is too large (maximum 50 MB).');
+  }
+  if (!isSqliteBinaryFile(bytes)) {
+    throw new Error(
+      'This file is not a valid SQLite 3 database (.db / .sqlite). Make sure you selected a VyaparLedger database backup file.',
+    );
+  }
+
+  const SQL = await getSqlJs();
+  const tempDb = new SQL.Database(bytes);
+  try {
+    const existingTables = new Set(
+      queryRows<{ name: string }>(
+        tempDb,
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`,
+      ).map((r) => r.name),
+    );
+
+    const tables: Partial<Record<SyncEntityTable, Array<Record<string, unknown>>>> = {};
+    const counts: Partial<Record<SyncEntityTable, number>> = {};
+    let totalRecords = 0;
+    let skippedDeletedCount = 0;
+
+    for (const table of BACKUP_TABLES) {
+      if (!existingTables.has(table)) continue;
+      const colInfo = queryRows<{ name: string }>(tempDb, `PRAGMA table_info("${table}")`);
+      const hasDeletedAt = colInfo.some((c) => c.name === 'deleted_at');
+
+      const allRows = queryRows<Record<string, unknown>>(tempDb, `SELECT * FROM "${table}"`);
+      const activeRows = hasDeletedAt
+        ? allRows.filter((r) => {
+            const d = r['deleted_at'];
+            if (d === null || d === undefined) return true;
+            const s = String(d).trim().toLowerCase();
+            return s === '' || s === 'null' || s === 'undefined';
+          })
+        : allRows;
+
+      skippedDeletedCount += allRows.length - activeRows.length;
+      if (activeRows.length > 0) {
+        tables[table] = activeRows;
+        counts[table] = activeRows.length;
+        totalRecords += activeRows.length;
+      }
+    }
+
+    const matchedTableCount = BACKUP_TABLES.filter((t) => existingTables.has(t)).length;
+    if (matchedTableCount === 0) {
+      const foundList = Array.from(existingTables).slice(0, 6).join(', ') || 'none';
+      throw new Error(
+        `No VyaparLedger ledger tables found inside "${fileName}" (tables found: ${foundList}).`,
+      );
+    }
+
+    return {
+      fileName,
+      sourceLabel: `SQLite Database (.db) · ${(bytes.byteLength / 1024).toFixed(1)} KB`,
+      exportedAt: null,
+      tables,
+      counts,
+      totalRecords,
+      skippedDeletedCount,
+    };
+  } finally {
+    tempDb.close();
+  }
 }
 
 export async function resetAllLocalData(): Promise<void> {

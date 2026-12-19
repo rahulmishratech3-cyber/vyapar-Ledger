@@ -19,6 +19,8 @@ import {
   applyBackupTablesLocal,
   applyCloudSyncResponse,
   exportLocalBackupJson,
+  isSqliteBinaryFile,
+  parseSqliteDbBackup,
   resetAllLocalData,
 } from '../local/sqliteDb';
 import type {
@@ -263,9 +265,29 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const text = await file.text();
-      const parsed = parseUploadedBackupJson(text, file.name);
-      setFilePreview(parsed);
+      const lowerName = file.name.toLowerCase();
+      const buffer = await file.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      const isSqliteExt =
+        lowerName.endsWith('.db') ||
+        lowerName.endsWith('.sqlite') ||
+        lowerName.endsWith('.sqlite3');
+
+      if (isSqliteExt || isSqliteBinaryFile(bytes)) {
+        const parsed = await parseSqliteDbBackup(bytes, file.name);
+        setFilePreview({
+          fileName: parsed.fileName,
+          sourceLabel: parsed.sourceLabel,
+          exportedAt: parsed.exportedAt,
+          tables: parsed.tables,
+          counts: parsed.counts,
+          totalRecords: parsed.totalRecords,
+        });
+      } else {
+        const text = new TextDecoder('utf-8').decode(bytes);
+        const parsed = parseUploadedBackupJson(text, file.name);
+        setFilePreview(parsed);
+      }
     } catch (err) {
       setFilePreview(null);
       setErrorMsg(err instanceof Error ? err.message : 'Unable to read backup file.');
@@ -740,7 +762,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".json,application/json"
+                accept=".db,.sqlite,.sqlite3,.json,application/x-sqlite3,application/vnd.sqlite3,application/json"
                 onChange={handleFileChange}
                 className="hidden"
               />
@@ -749,12 +771,19 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
                 onClick={() => fileInputRef.current?.click()}
                 className="flex w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed border-slate-300 bg-slate-50/70 px-4 py-7 text-slate-600 transition-colors hover:border-blue-600 hover:bg-blue-50/40 hover:text-blue-700"
               >
-                <FileJson className="h-7 w-7 text-slate-400" />
+                {filePreview?.sourceLabel.startsWith('SQLite') ? (
+                  <Database className="h-7 w-7 text-blue-600" />
+                ) : (
+                  <FileJson className="h-7 w-7 text-slate-400" />
+                )}
                 <span className="font-medium text-slate-800">
-                  {filePreview ? 'Choose a different .json backup file' : 'Select a .json backup file'}
+                  {filePreview
+                    ? 'Choose a different .db or .json backup file'
+                    : 'Select a .db, .sqlite, or .json backup file'}
                 </span>
                 <span className="text-[11px] text-slate-500">
-                  Supports VyaparLedger JSON backups as well as PostgreSQL / Supabase table JSON exports.
+                  Supports VyaparLedger SQLite (<span className="font-mono">.db</span> /{' '}
+                  <span className="font-mono">.sqlite</span>) database backups and JSON backups.
                 </span>
               </button>
 
@@ -1254,10 +1283,20 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
               <div className="rounded-lg border border-slate-200 p-4 space-y-2.5">
                 <div className="font-semibold text-slate-900">Download Portable Backups</div>
                 <p className="text-[11px] text-slate-500">
-                  Save a full backup as JSON (easy to re-upload here), PostgreSQL / Supabase SQL
-                  (<span className="font-mono">.sql</span>), or a local SQLite snapshot.
+                  Save a full backup as a SQLite database (<span className="font-mono">.db</span>),
+                  portable JSON, or PostgreSQL / Supabase SQL dump (<span className="font-mono">.sql</span>).
                 </p>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={onDownloadSqliteBackup}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-700 px-3 py-2 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Database (.db)
+                  </button>
+
                   <button
                     type="button"
                     disabled={Boolean(busyAction)}
@@ -1277,16 +1316,6 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
                   >
                     <Download className="h-3.5 w-3.5 text-blue-700" />
                     {busyAction === 'export-sql' ? 'Exporting...' : 'SQL Dump (.sql)'}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={onDownloadSqliteBackup}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-                  >
-                    <Download className="h-3.5 w-3.5 text-slate-600" />
-                    Local .sqlite
                   </button>
                 </div>
               </div>
