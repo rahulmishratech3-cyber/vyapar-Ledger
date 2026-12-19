@@ -2718,7 +2718,7 @@ export async function parseSqliteDbBackup(
   }
   if (!isSqliteBinaryFile(bytes)) {
     throw new Error(
-      'This file is not a valid SQLite 3 database (.db / .sqlite). Make sure you selected a VyaparLedger database backup file.',
+      'This file is not a valid SQLite 3 database (.db / .sqlite). Make sure you selected an N3Rah Ledger database backup file.',
     );
   }
 
@@ -2764,7 +2764,7 @@ export async function parseSqliteDbBackup(
     if (matchedTableCount === 0) {
       const foundList = Array.from(existingTables).slice(0, 6).join(', ') || 'none';
       throw new Error(
-        `No VyaparLedger ledger tables found inside "${fileName}" (tables found: ${foundList}).`,
+        `No N3Rah Ledger ledger tables found inside "${fileName}" (tables found: ${foundList}).`,
       );
     }
 

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
-  BarChart3,
   Bell,
   ClipboardList,
   FileSpreadsheet,
@@ -19,6 +18,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { BrandLogo } from './components/BrandLogo';
 import { auth, authFetch, logOut, signInWithGoogle } from './lib/firebase';
 import {
   adjustItemStock,
@@ -407,7 +407,7 @@ export default function App() {
     copy.set(bytes);
     const blob = new Blob([copy], { type: 'application/x-sqlite3' });
     const url = URL.createObjectURL(blob);
-    const fileName = `vyaparledger-backup-${new Date().toISOString().slice(0, 10)}.db`;
+    const fileName = `n3rah-ledger-backup-${new Date().toISOString().slice(0, 10)}.db`;
     const a = document.createElement('a');
     a.href = url;
     a.download = fileName;
@@ -420,7 +420,8 @@ export default function App() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
         <div className="max-w-md rounded-xl border border-red-200 bg-white p-6 text-center">
-          <h1 className="text-base font-semibold text-slate-900">Unable to Load VyaparLedger</h1>
+          <BrandLogo variant="icon" className="mx-auto mb-3 h-10 w-10" />
+          <h1 className="text-base font-semibold text-slate-900">Unable to Load N3Rah Ledger</h1>
           <p className="mt-2 text-xs text-red-700">{initError}</p>
         </div>
       </div>
@@ -430,9 +431,10 @@ export default function App() {
   if (!snapshot || !authChecked) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-slate-50">
-        <div className="text-center space-y-2">
-          <div className="mx-auto h-7 w-7 animate-spin rounded-full border-2 border-slate-300 border-t-blue-700" />
-          <div className="text-xs font-medium text-slate-600">Loading VyaparLedger...</div>
+        <div className="text-center space-y-3">
+          <BrandLogo variant="full" className="mx-auto w-28 border border-slate-200 shadow-xs" />
+          <div className="mx-auto h-6 w-6 animate-spin rounded-full border-2 border-slate-300 border-t-blue-700" />
+          <div className="text-xs font-medium text-slate-600">Loading N3Rah Ledger...</div>
         </div>
       </div>
     );
@@ -488,11 +490,9 @@ export default function App() {
       >
         <div className="flex h-16 items-center justify-between border-b border-slate-200 px-5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900 text-white">
-              <BarChart3 className="h-4 w-4" />
-            </div>
+            <BrandLogo variant="icon" className="h-9 w-9" />
             <span className="font-display text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
-              VyaparLedger
+              N3Rah Ledger
             </span>
           </div>
           <button

@@ -194,7 +194,7 @@ function drawA4FrameAndWatermark(
   doc.setFontSize(6.8);
   doc.setTextColor(148, 163, 184);
   doc.text(
-    `VyaparLedger A4 Tax Invoice  |  ${opts.invoiceNumber}  |  ${opts.copyLabel}`,
+    `N3Rah Ledger A4 Tax Invoice  |  ${opts.invoiceNumber}  |  ${opts.copyLabel}`,
     pageW / 2,
     pageH - 5.5,
     { align: 'center' },

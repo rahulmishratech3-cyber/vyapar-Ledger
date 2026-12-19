@@ -1,14 +1,13 @@
 import React, { useState } from 'react';
 import {
-  BarChart3,
   CheckCircle2,
   Eye,
   EyeOff,
   KeyRound,
-  Lock,
   Mail,
   X,
 } from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
 import {
   DEFAULT_LOGIN_EMAIL,
   formatFirebaseAuthError,
@@ -154,11 +153,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       {/* Header */}
       <div className={`flex items-start justify-between ${isScreen ? 'px-0 pt-0 pb-5' : 'border-b border-slate-200 px-6 py-4'}`}>
         <div className="flex items-center gap-2.5">
-          {!isScreen && (
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-white">
-              <Lock className="h-4 w-4" />
-            </div>
-          )}
+          {!isScreen && <BrandLogo variant="icon" className="h-9 w-9" />}
           <div>
             <h2
               id="login-modal-title"
@@ -171,8 +166,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               {isScreen
                 ? mode === 'setup'
                   ? 'Set your password'
-                  : 'Sign in to VyaparLedger'
-                : 'Sign in to VyaparLedger'}
+                  : 'Sign in to N3Rah Ledger'
+                : 'Sign in to N3Rah Ledger'}
             </h2>
             <p className={`${isScreen ? 'mt-1 text-xs' : 'text-[11px]'} text-slate-500`}>
               {mode === 'setup'
@@ -418,12 +413,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           {/* Left Architectural Brand Panel */}
           <div className="relative flex flex-col justify-between bg-slate-900 p-8 text-white md:col-span-5 md:p-10">
             <div>
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600 text-white">
-                  <BarChart3 className="h-5 w-5" />
-                </div>
-                <span className="font-display text-lg font-bold tracking-tight">
-                  VyaparLedger
+              <div className="flex flex-col items-start gap-4">
+                <BrandLogo
+                  variant="full"
+                  className="w-36 border border-white/15 shadow-sm"
+                />
+                <span className="font-display text-lg font-bold tracking-tight text-white">
+                  N3Rah Ledger
                 </span>
               </div>
 

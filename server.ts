@@ -45,7 +45,7 @@ async function startServer() {
   }
 
   httpServer.listen(port, '0.0.0.0', () => {
-    console.log(`VyaparLedger server listening on http://0.0.0.0:${port}`);
+    console.log(`N3Rah Ledger server listening on http://0.0.0.0:${port}`);
   });
 }
 

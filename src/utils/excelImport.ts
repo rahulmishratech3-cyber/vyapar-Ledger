@@ -261,25 +261,25 @@ export const IMPORT_ENTITIES: ImportEntityMeta[] = [
     shortDesc: 'Legal name, GSTIN, state code, address, invoice prefixes & bank details.',
     sheetAliases: ['business profile', 'business profiles', 'profile', 'company', 'settings'],
     columns: [
-      { header: 'Legal Name', required: true, example: 'Vyapar Traders LLP', width: 24 },
-      { header: 'Trade Name', example: 'Vyapar Traders', width: 20 },
+      { header: 'Legal Name', required: true, example: 'N3Rah Ledger LLP', width: 24 },
+      { header: 'Trade Name', example: 'N3Rah Ledger', width: 20 },
       { header: 'GSTIN', example: '27AABCV1234M1Z1', width: 19 },
       { header: 'State Code', example: '27', width: 12 },
       { header: 'Address', example: '12 Industrial Estate, Pune', width: 28 },
       { header: 'Phone', example: '9820012345', width: 15 },
-      { header: 'Email', example: 'billing@vyapartraders.in', width: 24 },
+      { header: 'Email', example: 'billing@n3rahledger.in', width: 24 },
       { header: 'Invoice Prefix', example: 'INV', width: 14 },
       { header: 'Order Prefix', example: 'SO', width: 13 },
-      { header: 'Bank Account Holder', example: 'Vyapar Traders LLP', width: 22 },
+      { header: 'Bank Account Holder', example: 'N3Rah Ledger LLP', width: 22 },
       { header: 'Bank Name', example: 'HDFC Bank', width: 16 },
       { header: 'Bank Account Number', example: '50200012345678', width: 20 },
       { header: 'Bank IFSC', example: 'HDFC0001234', width: 15 },
       { header: 'Bank Branch', example: 'Pune Main', width: 16 },
-      { header: 'UPI ID', example: 'vyapartraders@hdfcbank', width: 22 },
+      { header: 'UPI ID', example: 'n3rahledger@hdfcbank', width: 22 },
       { header: 'Terms Notes', example: 'Subject to Pune jurisdiction', width: 26 },
     ],
     sampleRows: [
-      ['Vyapar Traders LLP', 'Vyapar Traders', '27AABCV1234M1Z1', '27', '12 Industrial Estate, Pune 411001', '9820012345', 'billing@vyapartraders.in', 'INV', 'SO', 'Vyapar Traders LLP', 'HDFC Bank', '50200012345678', 'HDFC0001234', 'Pune Main', 'vyapartraders@hdfcbank', 'Subject to Pune jurisdiction'],
+      ['N3Rah Ledger LLP', 'N3Rah Ledger', '27AABCV1234M1Z1', '27', '12 Industrial Estate, Pune 411001', '9820012345', 'billing@n3rahledger.in', 'INV', 'SO', 'N3Rah Ledger LLP', 'HDFC Bank', '50200012345678', 'HDFC0001234', 'Pune Main', 'n3rahledger@hdfcbank', 'Subject to Pune jurisdiction'],
     ],
   },
 ];
@@ -683,7 +683,7 @@ export async function parseExcelOrCsvFile(file: File): Promise<ParsedWorkbook> {
   return { fileName: file.name, sheets };
 }
 
-/** Convert parsed sheets into validated VyaparLedger table payloads ready for applyBackupTablesLocal. */
+/** Convert parsed sheets into validated N3Rah Ledger table payloads ready for applyBackupTablesLocal. */
 export function buildExcelImportPreview(
   workbook: ParsedWorkbook,
   targetEntity: ImportEntityKey,
@@ -714,7 +714,7 @@ export function buildExcelImportPreview(
     }
     if (sheetByEntity.size === 0) {
       errors.push(
-        `No sheet names matched VyaparLedger tables. Name your sheets like "Customers", "Inventory", "Invoices", "Sales Orders", "Payments", "Purchases", "Dispatches", or select a specific data type above.`,
+        `No sheet names matched N3Rah Ledger tables. Name your sheets like "Customers", "Inventory", "Invoices", "Sales Orders", "Payments", "Purchases", "Dispatches", or select a specific data type above.`,
       );
     }
   } else {
@@ -1520,7 +1520,7 @@ export function buildExcelImportPreview(
 export async function downloadExcelTemplate(target: ImportEntityKey): Promise<string> {
   const ExcelJS = (await import('exceljs')).default;
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'VyaparLedger';
+  wb.creator = 'N3Rah Ledger';
   wb.created = new Date();
 
   const metas = target === 'all' ? IMPORT_ENTITIES : [ENTITY_META_MAP[target]];
@@ -1552,8 +1552,8 @@ export async function downloadExcelTemplate(target: ImportEntityKey): Promise<st
   const buffer = await wb.xlsx.writeBuffer();
   const fileName =
     target === 'all'
-      ? 'vyaparledger-full-import-template.xlsx'
-      : `vyaparledger-${target}-template.xlsx`;
+      ? 'n3rah-ledger-full-import-template.xlsx'
+      : `n3rah-ledger-${target}-template.xlsx`;
 
   const blob = new Blob([buffer], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',

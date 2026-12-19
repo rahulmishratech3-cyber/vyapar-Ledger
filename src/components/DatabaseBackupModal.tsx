@@ -138,7 +138,7 @@ function parseUploadedBackupJson(rawText: string, fileName: string): ParsedFileP
 
   if (Object.keys(tables).length === 0) {
     throw new Error(
-      'No matching VyaparLedger tables found. Upload a VyaparLedger JSON backup or a JSON object keyed by table names.',
+      'No matching N3Rah Ledger tables found. Upload an N3Rah Ledger JSON backup or a JSON object keyed by table names.',
     );
   }
 
@@ -149,7 +149,7 @@ function parseUploadedBackupJson(rawText: string, fileName: string): ParsedFileP
       : sourceRaw === 'postgresql'
         ? 'PostgreSQL Backup'
         : sourceRaw === 'local'
-          ? 'VyaparLedger Backup'
+          ? 'N3Rah Ledger Backup'
           : 'JSON Export';
 
   return {
@@ -616,7 +616,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
         const text = await res.text();
         triggerTextDownload(
           text,
-          `vyaparledger-postgres-backup-${new Date().toISOString().slice(0, 10)}.json`,
+          `n3rah-ledger-postgres-backup-${new Date().toISOString().slice(0, 10)}.json`,
           'application/json',
         );
         setSuccessMsg('Downloaded PostgreSQL JSON backup.');
@@ -624,7 +624,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
         const backup = exportLocalBackupJson();
         triggerTextDownload(
           JSON.stringify(backup, null, 2),
-          `vyaparledger-backup-${new Date().toISOString().slice(0, 10)}.json`,
+          `n3rah-ledger-backup-${new Date().toISOString().slice(0, 10)}.json`,
           'application/json',
         );
         setSuccessMsg('Downloaded browser ledger JSON backup.');
@@ -651,7 +651,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
       const sqlText = await res.text();
       triggerTextDownload(
         sqlText,
-        `vyaparledger-postgres-backup-${new Date().toISOString().slice(0, 10)}.sql`,
+        `n3rah-ledger-postgres-backup-${new Date().toISOString().slice(0, 10)}.sql`,
         'application/sql',
       );
       setSuccessMsg('Downloaded PostgreSQL / Supabase SQL dump (.sql).');
@@ -799,7 +799,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
                     : 'Select a .db, .sqlite, or .json backup file'}
                 </span>
                 <span className="text-[11px] text-slate-500">
-                  Supports VyaparLedger SQLite (<span className="font-mono">.db</span> /{' '}
+                  Supports N3Rah Ledger SQLite (<span className="font-mono">.db</span> /{' '}
                   <span className="font-mono">.sqlite</span>) database backups and JSON backups.
                 </span>
               </button>
@@ -1065,7 +1065,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
                         />
                         <div>
                           <div className="font-medium text-slate-800">
-                            Create missing VyaparLedger tables automatically
+                            Create missing N3Rah Ledger tables automatically
                           </div>
                           <div className="text-[11px] text-slate-500">
                             Recommended for a fresh Supabase or PostgreSQL database. Uses safe{' '}
@@ -1084,7 +1084,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
 
                       {confirmPushReplace && restoreMode === 'replace' && (
                         <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-900">
-                          Replace mode will delete existing rows inside the 12 VyaparLedger tables
+                          Replace mode will delete existing rows inside the 12 N3Rah Ledger tables
                           on the target database before pushing your workspace data. Click{' '}
                           <strong>Confirm Replace &amp; Push</strong> to proceed.
                         </div>
@@ -1189,7 +1189,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
                         </div>
                       ) : externalPreview.foundTables.length === 0 ? (
                         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] text-amber-900">
-                          Connected successfully, but no VyaparLedger tables were found in the{' '}
+                          Connected successfully, but no N3Rah Ledger tables were found in the{' '}
                           <span className="font-mono">public</span> schema of this database.
                         </div>
                       ) : (

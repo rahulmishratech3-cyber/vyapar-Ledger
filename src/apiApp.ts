@@ -107,7 +107,7 @@ app.get('/api/backup/export', requireAuth, async (req: AuthRequest, res) => {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
     res.setHeader(
       'Content-Disposition',
-      `attachment; filename="vyaparledger-postgres-backup-${dateStr}.json"`,
+      `attachment; filename="n3rah-ledger-postgres-backup-${dateStr}.json"`,
     );
     res.setHeader('Cache-Control', 'no-store');
     res.json(backup);
@@ -219,7 +219,7 @@ app.post('/api/backup/external/restore', requireAuth, async (req: AuthRequest, r
     }
     if (msg === 'NO_MATCHING_TABLES') {
       res.status(400).json({
-        error: 'No VyaparLedger tables were found in the public schema of that database.',
+        error: 'No N3Rah Ledger tables were found in the public schema of that database.',
       });
       return;
     }
@@ -277,7 +277,7 @@ app.post('/api/backup/external/push', requireAuth, async (req: AuthRequest, res)
     if (msg === 'NO_MATCHING_TABLES') {
       res.status(400).json({
         error:
-          'No VyaparLedger tables found on the target database. Enable "Create missing tables automatically" and try again.',
+          'No N3Rah Ledger tables found on the target database. Enable "Create missing tables automatically" and try again.',
       });
       return;
     }

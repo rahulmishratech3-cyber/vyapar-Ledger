@@ -482,7 +482,7 @@ export async function exportWorkspaceSqlDump(
 ): Promise<{ fileName: string; sqlText: string }> {
   const backup = await exportWorkspaceBackup(uid, email, displayName, workspaceId);
   const lines: string[] = [
-    '-- VyaparLedger PostgreSQL / Supabase Backup Export',
+    '-- N3Rah Ledger PostgreSQL / Supabase Backup Export',
     `-- Exported At: ${backup.exportedAt}`,
     `-- Workspace: ${(backup.workspaceName ?? 'Primary').replace(/[\r\n]+/g, ' ')}`,
     'BEGIN;',
@@ -517,7 +517,7 @@ export async function exportWorkspaceSqlDump(
 
   const dateStr = backup.exportedAt.slice(0, 10);
   return {
-    fileName: `vyaparledger-postgres-backup-${dateStr}.sql`,
+    fileName: `n3rah-ledger-postgres-backup-${dateStr}.sql`,
     sqlText: lines.join('\n'),
   };
 }
@@ -1143,7 +1143,7 @@ async function createReadOnlyExternalClient(
     connectionTimeoutMillis: 8000,
     query_timeout: 15000,
     statement_timeout: 15000,
-    application_name: 'VyaparLedger-Backup-Restore',
+    application_name: 'N3Rah-Ledger-Backup-Restore',
   });
 
   try {
@@ -1574,7 +1574,7 @@ export async function pushWorkspaceToExternalPostgres(
     connectionTimeoutMillis: 8000,
     query_timeout: 30000,
     statement_timeout: 30000,
-    application_name: 'VyaparLedger-Backup-Push',
+    application_name: 'N3Rah-Ledger-Backup-Push',
   });
 
   const createdTables: SyncEntityTable[] = [];

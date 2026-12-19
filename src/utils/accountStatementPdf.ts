@@ -494,7 +494,7 @@ export async function downloadAccountStatementPdf(
   doc.setTextColor(15, 23, 42);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(12.5);
-  doc.text(profile.legalName || profile.tradeName || 'VyaparLedger Business', leftTextX, y + 4.5);
+  doc.text(profile.legalName || profile.tradeName || 'N3Rah Ledger Business', leftTextX, y + 4.5);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.6);
@@ -829,7 +829,7 @@ export async function downloadAccountStatementPdf(
     doc.setFontSize(6.8);
     doc.setTextColor(148, 163, 184);
     doc.text(
-      `VyaparLedger Account Statement  |  ${statement.partyName}  |  Page ${p} of ${pageCount}`,
+      `N3Rah Ledger Account Statement  |  ${statement.partyName}  |  Page ${p} of ${pageCount}`,
       pageW / 2,
       pageH - 5.5,
       { align: 'center' },
