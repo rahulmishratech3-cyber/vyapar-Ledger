@@ -123,6 +123,33 @@ function triggerTextDownload(content: string, fileName: string, mimeType: string
   URL.revokeObjectURL(url);
 }
 
+async function readApiJson<T>(res: Response, fallbackError: string): Promise<T> {
+  const text = await res.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      if (res.status === 404) {
+        throw new Error(
+          'API endpoint not found (404). Make sure the backend API is deployed alongside the frontend.',
+        );
+      }
+      throw new Error(
+        `Server returned an unexpected response (HTTP ${res.status}): ${text.slice(0, 100)}`,
+      );
+    }
+  }
+  if (!res.ok) {
+    const errMsg =
+      parsed && typeof parsed === 'object' && typeof (parsed as { error?: unknown }).error === 'string'
+        ? (parsed as { error: string }).error
+        : fallbackError;
+    throw new Error(errMsg);
+  }
+  return parsed as T;
+}
+
 interface DatabaseBackupModalProps {
   initialTab?: ModalTab;
   user: User | null;
@@ -226,11 +253,10 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
             tables: filePreview.tables,
           }),
         });
-        const body = await res.json();
-        if (!res.ok) {
-          throw new Error(body.error || 'Failed to restore backup into PostgreSQL.');
-        }
-        const result = body as BackupRestoreResponse;
+        const result = await readApiJson<BackupRestoreResponse>(
+          res,
+          'Failed to restore backup into PostgreSQL.',
+        );
         await applyServerRestoreResult(result);
         const msg = `Restored ${result.restoredCount} records into ${result.workspace.name}${
           result.skippedCount > 0 ? ` (${result.skippedCount} skipped)` : ''
@@ -275,11 +301,11 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
           caCert: caCert.trim() || undefined,
         }),
       });
-      const body = await res.json();
-      if (!res.ok) {
-        throw new Error(body.error || 'Could not inspect the remote database.');
-      }
-      setExternalPreview(body as ExternalBackupPreviewResponse);
+      const preview = await readApiJson<ExternalBackupPreviewResponse>(
+        res,
+        'Could not inspect the remote database.',
+      );
+      setExternalPreview(preview);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Connection failed.');
     } finally {
@@ -308,11 +334,10 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
           mode: restoreMode,
         }),
       });
-      const body = await res.json();
-      if (!res.ok) {
-        throw new Error(body.error || 'Failed to restore from external database.');
-      }
-      const result = body as BackupRestoreResponse;
+      const result = await readApiJson<BackupRestoreResponse>(
+        res,
+        'Failed to restore from external database.',
+      );
       await applyServerRestoreResult(result);
       // Clear credentials from memory after successful import
       setConnectionUrl('');
@@ -359,14 +384,11 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
             tables: localBackup.tables,
           }),
         });
-        const flushBody = await flushRes.json().catch(() => ({}));
-        if (!flushRes.ok) {
-          throw new Error(
-            (flushBody as { error?: string }).error ||
-              'Could not sync browser records before pushing.',
-          );
-        }
-        await applyCloudSyncResponse(flushBody as BackupRestoreResponse, []);
+        const flushed = await readApiJson<BackupRestoreResponse>(
+          flushRes,
+          'Could not sync browser records before pushing.',
+        );
+        await applyCloudSyncResponse(flushed, []);
       }
 
       const res = await authFetch('/api/backup/external/push', {
@@ -379,12 +401,10 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
           createMissingTables,
         }),
       });
-      const body = await res.json();
-      if (!res.ok) {
-        throw new Error(body.error || 'Failed to push data to the target database.');
-      }
-
-      const result = body as ExternalBackupPushResponse;
+      const result = await readApiJson<ExternalBackupPushResponse>(
+        res,
+        'Failed to push data to the target database.',
+      );
       // Clear credentials from memory after successful push
       setConnectionUrl('');
       setCaCert('');
@@ -423,11 +443,10 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
           tables: localBackup.tables,
         }),
       });
-      const body = await res.json();
-      if (!res.ok) {
-        throw new Error(body.error || 'Could not push data to Cloud SQL.');
-      }
-      const result = body as BackupRestoreResponse;
+      const result = await readApiJson<BackupRestoreResponse>(
+        res,
+        'Could not push data to Cloud SQL.',
+      );
       await applyCloudSyncResponse(result, []);
       const msg = `Pushed ${result.restoredCount} records to Cloud SQL PostgreSQL (${result.workspace.name}).`;
       setSuccessMsg(msg);
@@ -453,11 +472,10 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
           mutations: [],
         }),
       });
-      const body = await res.json();
-      if (!res.ok) {
-        throw new Error(body.error || 'Could not download cloud snapshot.');
-      }
-      const syncResp = body as SyncPayloadResponse;
+      const syncResp = await readApiJson<SyncPayloadResponse>(
+        res,
+        'Could not download cloud snapshot.',
+      );
       await resetAllLocalData();
       await applyCloudSyncResponse(syncResp, []);
       const msg = `Restored ${syncResp.pulledCount} records from Cloud SQL (${syncResp.workspace.name}).`;

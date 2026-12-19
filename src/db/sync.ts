@@ -131,6 +131,16 @@ export async function upsertUserAndEnsureWorkspace(
     return result;
   } catch (error) {
     console.error('Database user/workspace sync failed:', error);
+    const causeMsg =
+      error instanceof Error
+        ? `${error.message} ${error.cause instanceof Error ? error.cause.message : ''}`
+        : '';
+    if (/self-signed certificate|unable to verify|SELF_SIGNED_CERT_IN_CHAIN/i.test(causeMsg)) {
+      throw new Error(
+        'Database TLS certificate verification failed. Set DATABASE_SSL_CA to the contents of your Supabase prod-ca-2021.crt certificate (or base64-encoded PEM) in your environment variables.',
+        { cause: error },
+      );
+    }
     throw new Error('Unable to initialize cloud workspace. Please try again.', { cause: error });
   }
 }

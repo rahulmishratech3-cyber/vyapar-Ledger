@@ -4,6 +4,10 @@ import { eq } from 'drizzle-orm';
 import { Client } from 'pg';
 import { db } from './index.ts';
 import {
+  buildVerifiedTlsOptions as buildTlsOptions,
+  stripConflictingSslParams,
+} from './tls.ts';
+import {
   businessProfiles,
   customers,
   dispatches,
@@ -1056,43 +1060,6 @@ function sanitizePgError(err: unknown, sourceType?: 'supabase' | 'postgresql'): 
     return 'Could not connect to the remote database.';
   }
   return raw.slice(0, 220);
-}
-
-const MAX_CA_CERT_BYTES = 64 * 1024;
-
-function validateCaCert(caCert?: string): string | undefined {
-  if (!caCert || typeof caCert !== 'string') return undefined;
-  const trimmed = caCert.trim();
-  if (!trimmed) return undefined;
-  if (trimmed.length > MAX_CA_CERT_BYTES) {
-    throw new Error('INVALID_URL:CA certificate file is too large (max 64 KB).');
-  }
-  if (
-    !trimmed.includes('-----BEGIN CERTIFICATE-----') ||
-    !trimmed.includes('-----END CERTIFICATE-----')
-  ) {
-    throw new Error(
-      'INVALID_URL:CA certificate must be a valid PEM file (.crt or .pem) containing BEGIN/END CERTIFICATE.',
-    );
-  }
-  return trimmed;
-}
-
-function stripConflictingSslParams(parsedUrl: URL): string {
-  const clean = new URL(parsedUrl.toString());
-  clean.searchParams.delete('sslmode');
-  clean.searchParams.delete('ssl');
-  clean.searchParams.delete('sslrootcert');
-  clean.searchParams.delete('sslcert');
-  clean.searchParams.delete('sslkey');
-  return clean.toString();
-}
-
-function buildTlsOptions(caCert?: string): { rejectUnauthorized: true; ca?: string } {
-  const validCa = validateCaCert(caCert);
-  return validCa
-    ? { rejectUnauthorized: true, ca: validCa }
-    : { rejectUnauthorized: true };
 }
 
 async function createReadOnlyExternalClient(
