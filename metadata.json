@@ -1,0 +1,6 @@
+{
+  "name": "VyaparLedger",
+  "description": "Cloud-synced web application for Indian GST billing, inventory control, sales orders, dispatch tracking, and multi-user analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
