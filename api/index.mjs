@@ -1,3 +1,4 @@
+import { createRequire } from 'module'; const require = createRequire(import.meta.url);
 var __defProp = Object.defineProperty;
 var __export = (target, all) => {
   for (var name in all)
@@ -62,7 +63,7 @@ var requireAuth = async (req, res, next) => {
 
 // src/db/sync.ts
 import crypto from "crypto";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, asc, eq, gt, sql } from "drizzle-orm";
 
 // src/db/index.ts
 import "dotenv/config";
@@ -599,7 +600,7 @@ async function upsertUserAndEnsureWorkspace(uid, email, displayName) {
       role: workspaceMembers.role,
       name: workspaces.name,
       inviteCode: workspaces.inviteCode
-    }).from(workspaceMembers).innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id)).where(eq(workspaceMembers.userUid, uid));
+    }).from(workspaceMembers).innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id)).where(eq(workspaceMembers.userUid, uid)).orderBy(asc(workspaces.createdAt), asc(workspaces.id));
     if (existingMemberships.length === 0) {
       const workspaceId = crypto.randomUUID();
       const inviteCode = generateInviteCode();
@@ -1135,7 +1136,7 @@ async function syncWorkspaceDelta(uid, email, displayName, request) {
 // src/db/backup.ts
 import dns from "dns/promises";
 import net from "net";
-import { eq as eq2 } from "drizzle-orm";
+import { eq as eq2, inArray, sql as sql2 } from "drizzle-orm";
 import { Client } from "pg";
 var BACKUP_TABLES = [
   "business_profiles",
@@ -1867,6 +1868,16 @@ function normalizeRowForTable(tableName, p, workspaceId, now) {
     }
   }
 }
+function buildExcludedUpdateSet(tableName) {
+  const updateSet = {};
+  for (const col of SQL_COLUMNS[tableName]) {
+    if (col === "id" || col === "workspace_id") continue;
+    updateSet[snakeToCamel(col)] = sql2`excluded.${sql2.identifier(col)}`;
+  }
+  return updateSet;
+}
+var EXISTING_CHECK_CHUNK = 200;
+var UPSERT_BATCH_SIZE = 100;
 async function restoreWorkspaceFromBackup(uid, email, displayName, opts) {
   const workspace = await resolveWorkspace(uid, email, displayName, opts.workspaceId);
   const mode = opts.mode === "replace" ? "replace" : "merge";
@@ -1887,6 +1898,7 @@ async function restoreWorkspaceFromBackup(uid, email, displayName, opts) {
         throw new Error(`INVALID_BACKUP_SIZE`);
       }
       const table = TABLE_MAP[tableName];
+      const normalizedById = /* @__PURE__ */ new Map();
       for (const item of rawRows) {
         if (!item || typeof item !== "object" || Array.isArray(item)) {
           skippedCount++;
@@ -1902,16 +1914,36 @@ async function restoreWorkspaceFromBackup(uid, email, displayName, opts) {
           skippedCount++;
           continue;
         }
-        const existing = await tx.select({ workspaceId: table.workspaceId }).from(table).where(eq2(table.id, String(normalized["id"])));
-        if (existing[0] && existing[0].workspaceId !== workspace.id) {
+        normalizedById.set(String(normalized["id"]), normalized);
+      }
+      const allIds = Array.from(normalizedById.keys());
+      if (allIds.length === 0) continue;
+      const blockedIds = /* @__PURE__ */ new Set();
+      for (let i = 0; i < allIds.length; i += EXISTING_CHECK_CHUNK) {
+        const idChunk = allIds.slice(i, i + EXISTING_CHECK_CHUNK);
+        const existingRows = await tx.select({ id: table.id, workspaceId: table.workspaceId }).from(table).where(inArray(table.id, idChunk));
+        for (const row of existingRows) {
+          if (row.workspaceId !== workspace.id) {
+            blockedIds.add(String(row.id));
+          }
+        }
+      }
+      const rowsToUpsert = [];
+      for (const [id, row] of normalizedById.entries()) {
+        if (blockedIds.has(id)) {
           skippedCount++;
           continue;
         }
-        await tx.insert(table).values(normalized).onConflictDoUpdate({
+        rowsToUpsert.push(row);
+      }
+      const updateSet = buildExcludedUpdateSet(tableName);
+      for (let i = 0; i < rowsToUpsert.length; i += UPSERT_BATCH_SIZE) {
+        const batch = rowsToUpsert.slice(i, i + UPSERT_BATCH_SIZE);
+        await tx.insert(table).values(batch).onConflictDoUpdate({
           target: table.id,
-          set: normalized
+          set: updateSet
         });
-        restoredCount++;
+        restoredCount += batch.length;
       }
     }
   });

@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   businessProfiles,
@@ -82,7 +82,8 @@ export async function upsertUserAndEnsureWorkspace(
       })
       .from(workspaceMembers)
       .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
-      .where(eq(workspaceMembers.userUid, uid));
+      .where(eq(workspaceMembers.userUid, uid))
+      .orderBy(asc(workspaces.createdAt), asc(workspaces.id));
 
     if (existingMemberships.length === 0) {
       const workspaceId = crypto.randomUUID();

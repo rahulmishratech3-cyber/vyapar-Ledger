@@ -2209,11 +2209,47 @@ export async function setActiveWorkspaceMeta(workspaceId: string): Promise<void>
   await persistDb(db);
 }
 
+function normStr(value: unknown, fallback = ''): string {
+  if (value === null || value === undefined) return fallback;
+  return String(value);
+}
+
+function normNum(value: unknown, fallback = 0): number {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function normDeletedAt(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const s = String(value).trim();
+  if (!s) return null;
+  const lower = s.toLowerCase();
+  if (lower === 'null' || lower === 'undefined' || lower === 'nan' || lower === 'invalid date') {
+    return null;
+  }
+  return s;
+}
+
+function normUpdatedAt(value: unknown, fallback: string): string {
+  if (value === null || value === undefined) return fallback;
+  const s = String(value).trim();
+  if (!s || s.toLowerCase() === 'undefined' || s.toLowerCase() === 'null') return fallback;
+  return s;
+}
+
+function normNullableStr(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const s = String(value).trim();
+  if (!s || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') return null;
+  return s;
+}
+
 export async function applyCloudSyncResponse(
   response: SyncPayloadResponse,
   pushedMutationIds: string[],
 ): Promise<void> {
   const db = getDb();
+  const fallbackTs = normUpdatedAt(response.serverTime, nowIso());
   db.run('BEGIN TRANSACTION');
   try {
     for (const mutId of pushedMutationIds) {
@@ -2222,339 +2258,363 @@ export async function applyCloudSyncResponse(
 
     const c = response.changes;
     for (const row of c.business_profiles ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertProfileRow(
         db,
         {
-          id: String(row['id']),
-          legalName: String(row['legalName']),
-          tradeName: String(row['tradeName'] ?? ''),
-          gstin: String(row['gstin'] ?? ''),
-          stateCode: String(row['stateCode'] ?? '27'),
-          stateName: String(row['stateName'] ?? 'Maharashtra'),
-          address: String(row['address'] ?? ''),
-          phone: String(row['phone'] ?? ''),
-          email: String(row['email'] ?? ''),
-          invoicePrefix: String(row['invoicePrefix'] ?? 'INV'),
-          orderPrefix: String(row['orderPrefix'] ?? 'SO'),
-          termsNotes: String(row['termsNotes'] ?? ''),
-          bankAccountHolder: String(row['bankAccountHolder'] ?? ''),
-          bankName: String(row['bankName'] ?? ''),
-          bankAccountNumber: String(row['bankAccountNumber'] ?? ''),
-          bankIfsc: String(row['bankIfsc'] ?? ''),
-          bankBranch: String(row['bankBranch'] ?? ''),
-          upiId: String(row['upiId'] ?? ''),
-          logoDataUrl: String(row['logoDataUrl'] ?? ''),
-          watermarkText: String(row['watermarkText'] ?? ''),
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          legalName: normStr(pickField(row, 'legalName', 'legal_name'), 'My Business'),
+          tradeName: normStr(pickField(row, 'tradeName', 'trade_name')),
+          gstin: normStr(pickField(row, 'gstin', 'gstin')),
+          stateCode: normStr(pickField(row, 'stateCode', 'state_code'), '27'),
+          stateName: normStr(pickField(row, 'stateName', 'state_name'), 'Maharashtra'),
+          address: normStr(pickField(row, 'address', 'address')),
+          phone: normStr(pickField(row, 'phone', 'phone')),
+          email: normStr(pickField(row, 'email', 'email')),
+          invoicePrefix: normStr(pickField(row, 'invoicePrefix', 'invoice_prefix'), 'INV'),
+          orderPrefix: normStr(pickField(row, 'orderPrefix', 'order_prefix'), 'SO'),
+          termsNotes: normStr(pickField(row, 'termsNotes', 'terms_notes')),
+          bankAccountHolder: normStr(pickField(row, 'bankAccountHolder', 'bank_account_holder')),
+          bankName: normStr(pickField(row, 'bankName', 'bank_name')),
+          bankAccountNumber: normStr(pickField(row, 'bankAccountNumber', 'bank_account_number')),
+          bankIfsc: normStr(pickField(row, 'bankIfsc', 'bank_ifsc')),
+          bankBranch: normStr(pickField(row, 'bankBranch', 'bank_branch')),
+          upiId: normStr(pickField(row, 'upiId', 'upi_id')),
+          logoDataUrl: normStr(pickField(row, 'logoDataUrl', 'logo_data_url')),
+          watermarkText: normStr(pickField(row, 'watermarkText', 'watermark_text')),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     for (const row of c.customers ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertCustomerRow(
         db,
         {
-          id: String(row['id']),
-          name: String(row['name']),
-          companyName: String(row['companyName'] ?? ''),
-          gstin: String(row['gstin'] ?? ''),
-          stateCode: String(row['stateCode'] ?? '27'),
-          stateName: String(row['stateName'] ?? 'Maharashtra'),
-          email: String(row['email'] ?? ''),
-          phone: String(row['phone'] ?? ''),
-          billingAddress: String(row['billingAddress'] ?? ''),
-          creditLimit: Number(row['creditLimit'] ?? 0),
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          name: normStr(pickField(row, 'name', 'name'), 'Unnamed Customer'),
+          companyName: normStr(pickField(row, 'companyName', 'company_name')),
+          gstin: normStr(pickField(row, 'gstin', 'gstin')),
+          stateCode: normStr(pickField(row, 'stateCode', 'state_code'), '27'),
+          stateName: normStr(pickField(row, 'stateName', 'state_name'), 'Maharashtra'),
+          email: normStr(pickField(row, 'email', 'email')),
+          phone: normStr(pickField(row, 'phone', 'phone')),
+          billingAddress: normStr(pickField(row, 'billingAddress', 'billing_address')),
+          creditLimit: normNum(pickField(row, 'creditLimit', 'credit_limit'), 0),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     for (const row of c.items ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertItemRow(
         db,
         {
-          id: String(row['id']),
-          sku: String(row['sku']),
-          name: String(row['name']),
-          category: String(row['category'] ?? 'General'),
-          hsnSac: String(row['hsnSac'] ?? ''),
-          unit: String(row['unit'] ?? 'PCS'),
-          purchasePrice: Number(row['purchasePrice'] ?? 0),
-          sellingPrice: Number(row['sellingPrice'] ?? 0),
-          gstRate: Number(row['gstRate'] ?? 18),
-          stockQty: Number(row['stockQty'] ?? 0),
-          reorderLevel: Number(row['reorderLevel'] ?? 10),
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          sku: normStr(pickField(row, 'sku', 'sku'), 'SKU-000'),
+          name: normStr(pickField(row, 'name', 'name'), 'Unnamed Item'),
+          category: normStr(pickField(row, 'category', 'category'), 'General'),
+          hsnSac: normStr(pickField(row, 'hsnSac', 'hsn_sac')),
+          unit: normStr(pickField(row, 'unit', 'unit'), 'PCS'),
+          purchasePrice: normNum(pickField(row, 'purchasePrice', 'purchase_price'), 0),
+          sellingPrice: normNum(pickField(row, 'sellingPrice', 'selling_price'), 0),
+          gstRate: normNum(pickField(row, 'gstRate', 'gst_rate'), 18),
+          stockQty: normNum(pickField(row, 'stockQty', 'stock_qty'), 0),
+          reorderLevel: normNum(pickField(row, 'reorderLevel', 'reorder_level'), 10),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     for (const row of c.sales_orders ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertOrderRow(
         db,
         {
-          id: String(row['id']),
-          orderNumber: String(row['orderNumber']),
-          customerId: String(row['customerId']),
-          customerName: String(row['customerName']),
-          orderDate: String(row['orderDate']),
-          expectedDate: String(row['expectedDate'] ?? ''),
-          placeOfSupplyCode: String(row['placeOfSupplyCode'] ?? '27'),
-          taxMode: String(row['taxMode'] ?? 'INTRA_STATE') as SalesOrder['taxMode'],
-          status: String(row['status'] ?? 'Draft') as OrderStatus,
-          subtotal: Number(row['subtotal'] ?? 0),
-          cgstTotal: Number(row['cgstTotal'] ?? 0),
-          sgstTotal: Number(row['sgstTotal'] ?? 0),
-          igstTotal: Number(row['igstTotal'] ?? 0),
-          grandTotal: Number(row['grandTotal'] ?? 0),
-          notes: String(row['notes'] ?? ''),
-          poNumber: String(row['poNumber'] ?? ''),
-          poDate: String(row['poDate'] ?? ''),
-          convertedInvoiceId: row['convertedInvoiceId'] ? String(row['convertedInvoiceId']) : null,
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          orderNumber: normStr(pickField(row, 'orderNumber', 'order_number')),
+          customerId: normStr(pickField(row, 'customerId', 'customer_id')),
+          customerName: normStr(pickField(row, 'customerName', 'customer_name')),
+          orderDate: normStr(pickField(row, 'orderDate', 'order_date')),
+          expectedDate: normStr(pickField(row, 'expectedDate', 'expected_date')),
+          placeOfSupplyCode: normStr(pickField(row, 'placeOfSupplyCode', 'place_of_supply_code'), '27'),
+          taxMode: normStr(pickField(row, 'taxMode', 'tax_mode'), 'INTRA_STATE') as SalesOrder['taxMode'],
+          status: normStr(pickField(row, 'status', 'status'), 'Draft') as OrderStatus,
+          subtotal: normNum(pickField(row, 'subtotal', 'subtotal'), 0),
+          cgstTotal: normNum(pickField(row, 'cgstTotal', 'cgst_total'), 0),
+          sgstTotal: normNum(pickField(row, 'sgstTotal', 'sgst_total'), 0),
+          igstTotal: normNum(pickField(row, 'igstTotal', 'igst_total'), 0),
+          grandTotal: normNum(pickField(row, 'grandTotal', 'grand_total'), 0),
+          notes: normStr(pickField(row, 'notes', 'notes')),
+          poNumber: normStr(pickField(row, 'poNumber', 'po_number')),
+          poDate: normStr(pickField(row, 'poDate', 'po_date')),
+          convertedInvoiceId: normNullableStr(pickField(row, 'convertedInvoiceId', 'converted_invoice_id')),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     for (const row of c.sales_order_items ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertOrderItemRow(
         db,
         {
-          id: String(row['id']),
-          orderId: String(row['orderId']),
-          itemId: String(row['itemId']),
-          itemName: String(row['itemName']),
-          sku: String(row['sku'] ?? ''),
-          hsnSac: String(row['hsnSac'] ?? ''),
-          unit: String(row['unit'] ?? 'PCS'),
-          qty: Number(row['qty'] ?? 1),
-          rate: Number(row['rate'] ?? 0),
-          discountPct: Number(row['discountPct'] ?? 0),
-          gstRate: Number(row['gstRate'] ?? 18),
-          taxableValue: Number(row['taxableValue'] ?? 0),
-          cgstAmount: Number(row['cgstAmount'] ?? 0),
-          sgstAmount: Number(row['sgstAmount'] ?? 0),
-          igstAmount: Number(row['igstAmount'] ?? 0),
-          lineTotal: Number(row['lineTotal'] ?? 0),
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          orderId: normStr(pickField(row, 'orderId', 'order_id')),
+          itemId: normStr(pickField(row, 'itemId', 'item_id')),
+          itemName: normStr(pickField(row, 'itemName', 'item_name')),
+          sku: normStr(pickField(row, 'sku', 'sku')),
+          hsnSac: normStr(pickField(row, 'hsnSac', 'hsn_sac')),
+          unit: normStr(pickField(row, 'unit', 'unit'), 'PCS'),
+          qty: normNum(pickField(row, 'qty', 'qty'), 1),
+          rate: normNum(pickField(row, 'rate', 'rate'), 0),
+          discountPct: normNum(pickField(row, 'discountPct', 'discount_pct'), 0),
+          gstRate: normNum(pickField(row, 'gstRate', 'gst_rate'), 18),
+          taxableValue: normNum(pickField(row, 'taxableValue', 'taxable_value'), 0),
+          cgstAmount: normNum(pickField(row, 'cgstAmount', 'cgst_amount'), 0),
+          sgstAmount: normNum(pickField(row, 'sgstAmount', 'sgst_amount'), 0),
+          igstAmount: normNum(pickField(row, 'igstAmount', 'igst_amount'), 0),
+          lineTotal: normNum(pickField(row, 'lineTotal', 'line_total'), 0),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     for (const row of c.invoices ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertInvoiceRow(
         db,
         {
-          id: String(row['id']),
-          invoiceNumber: String(row['invoiceNumber']),
-          customerId: String(row['customerId']),
-          customerName: String(row['customerName']),
-          customerGstin: String(row['customerGstin'] ?? ''),
-          placeOfSupplyCode: String(row['placeOfSupplyCode'] ?? '27'),
-          placeOfSupplyName: String(row['placeOfSupplyName'] ?? 'Maharashtra'),
-          taxMode: String(row['taxMode'] ?? 'INTRA_STATE') as Invoice['taxMode'],
-          invoiceDate: String(row['invoiceDate']),
-          dueDate: String(row['dueDate']),
-          status: String(row['status'] ?? 'Draft') as InvoiceStatus,
-          subtotal: Number(row['subtotal'] ?? 0),
-          freightCharges: Number(row['freightCharges'] ?? 0),
-          freightGstRate: Number(row['freightGstRate'] ?? 18),
-          cgstTotal: Number(row['cgstTotal'] ?? 0),
-          sgstTotal: Number(row['sgstTotal'] ?? 0),
-          igstTotal: Number(row['igstTotal'] ?? 0),
-          roundOff: Number(row['roundOff'] ?? 0),
-          grandTotal: Number(row['grandTotal'] ?? 0),
-          amountPaid: Number(row['amountPaid'] ?? 0),
-          notes: String(row['notes'] ?? ''),
-          poNumber: String(row['poNumber'] ?? ''),
-          poDate: String(row['poDate'] ?? ''),
-          ewayBillNumber: String(row['ewayBillNumber'] ?? ''),
-          vehicleNumber: String(row['vehicleNumber'] ?? ''),
-          sourceOrderId: row['sourceOrderId'] ? String(row['sourceOrderId']) : null,
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          invoiceNumber: normStr(pickField(row, 'invoiceNumber', 'invoice_number')),
+          customerId: normStr(pickField(row, 'customerId', 'customer_id')),
+          customerName: normStr(pickField(row, 'customerName', 'customer_name')),
+          customerGstin: normStr(pickField(row, 'customerGstin', 'customer_gstin')),
+          placeOfSupplyCode: normStr(pickField(row, 'placeOfSupplyCode', 'place_of_supply_code'), '27'),
+          placeOfSupplyName: normStr(pickField(row, 'placeOfSupplyName', 'place_of_supply_name'), 'Maharashtra'),
+          taxMode: normStr(pickField(row, 'taxMode', 'tax_mode'), 'INTRA_STATE') as Invoice['taxMode'],
+          invoiceDate: normStr(pickField(row, 'invoiceDate', 'invoice_date')),
+          dueDate: normStr(pickField(row, 'dueDate', 'due_date')),
+          status: normStr(pickField(row, 'status', 'status'), 'Draft') as InvoiceStatus,
+          subtotal: normNum(pickField(row, 'subtotal', 'subtotal'), 0),
+          freightCharges: normNum(pickField(row, 'freightCharges', 'freight_charges'), 0),
+          freightGstRate: normNum(pickField(row, 'freightGstRate', 'freight_gst_rate'), 18),
+          cgstTotal: normNum(pickField(row, 'cgstTotal', 'cgst_total'), 0),
+          sgstTotal: normNum(pickField(row, 'sgstTotal', 'sgst_total'), 0),
+          igstTotal: normNum(pickField(row, 'igstTotal', 'igst_total'), 0),
+          roundOff: normNum(pickField(row, 'roundOff', 'round_off'), 0),
+          grandTotal: normNum(pickField(row, 'grandTotal', 'grand_total'), 0),
+          amountPaid: normNum(pickField(row, 'amountPaid', 'amount_paid'), 0),
+          notes: normStr(pickField(row, 'notes', 'notes')),
+          poNumber: normStr(pickField(row, 'poNumber', 'po_number')),
+          poDate: normStr(pickField(row, 'poDate', 'po_date')),
+          ewayBillNumber: normStr(pickField(row, 'ewayBillNumber', 'eway_bill_number')),
+          vehicleNumber: normStr(pickField(row, 'vehicleNumber', 'vehicle_number')),
+          sourceOrderId: normNullableStr(pickField(row, 'sourceOrderId', 'source_order_id')),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     for (const row of c.invoice_items ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertInvoiceItemRow(
         db,
         {
-          id: String(row['id']),
-          invoiceId: String(row['invoiceId']),
-          itemId: String(row['itemId']),
-          itemName: String(row['itemName']),
-          sku: String(row['sku'] ?? ''),
-          hsnSac: String(row['hsnSac'] ?? ''),
-          unit: String(row['unit'] ?? 'PCS'),
-          qty: Number(row['qty'] ?? 1),
-          rate: Number(row['rate'] ?? 0),
-          discountPct: Number(row['discountPct'] ?? 0),
-          gstRate: Number(row['gstRate'] ?? 18),
-          taxableValue: Number(row['taxableValue'] ?? 0),
-          cgstAmount: Number(row['cgstAmount'] ?? 0),
-          sgstAmount: Number(row['sgstAmount'] ?? 0),
-          igstAmount: Number(row['igstAmount'] ?? 0),
-          lineTotal: Number(row['lineTotal'] ?? 0),
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          invoiceId: normStr(pickField(row, 'invoiceId', 'invoice_id')),
+          itemId: normStr(pickField(row, 'itemId', 'item_id')),
+          itemName: normStr(pickField(row, 'itemName', 'item_name')),
+          sku: normStr(pickField(row, 'sku', 'sku')),
+          hsnSac: normStr(pickField(row, 'hsnSac', 'hsn_sac')),
+          unit: normStr(pickField(row, 'unit', 'unit'), 'PCS'),
+          qty: normNum(pickField(row, 'qty', 'qty'), 1),
+          rate: normNum(pickField(row, 'rate', 'rate'), 0),
+          discountPct: normNum(pickField(row, 'discountPct', 'discount_pct'), 0),
+          gstRate: normNum(pickField(row, 'gstRate', 'gst_rate'), 18),
+          taxableValue: normNum(pickField(row, 'taxableValue', 'taxable_value'), 0),
+          cgstAmount: normNum(pickField(row, 'cgstAmount', 'cgst_amount'), 0),
+          sgstAmount: normNum(pickField(row, 'sgstAmount', 'sgst_amount'), 0),
+          igstAmount: normNum(pickField(row, 'igstAmount', 'igst_amount'), 0),
+          lineTotal: normNum(pickField(row, 'lineTotal', 'line_total'), 0),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     for (const row of c.payments ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertPaymentRow(
         db,
         {
-          id: String(row['id']),
-          invoiceId: String(row['invoiceId']),
-          invoiceNumber: String(row['invoiceNumber']),
-          customerId: String(row['customerId']),
-          customerName: String(row['customerName']),
-          paymentDate: String(row['paymentDate']),
-          amount: Number(row['amount'] ?? 0),
-          mode: String(row['mode'] ?? 'UPI') as PaymentRecord['mode'],
-          referenceNumber: String(row['referenceNumber'] ?? ''),
-          notes: String(row['notes'] ?? ''),
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          invoiceId: normStr(pickField(row, 'invoiceId', 'invoice_id')),
+          invoiceNumber: normStr(pickField(row, 'invoiceNumber', 'invoice_number')),
+          customerId: normStr(pickField(row, 'customerId', 'customer_id')),
+          customerName: normStr(pickField(row, 'customerName', 'customer_name')),
+          paymentDate: normStr(pickField(row, 'paymentDate', 'payment_date')),
+          amount: normNum(pickField(row, 'amount', 'amount'), 0),
+          mode: normStr(pickField(row, 'mode', 'mode'), 'UPI') as PaymentRecord['mode'],
+          referenceNumber: normStr(pickField(row, 'referenceNumber', 'reference_number')),
+          notes: normStr(pickField(row, 'notes', 'notes')),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     for (const row of c.stock_movements ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertStockMovementRow(
         db,
         {
-          id: String(row['id']),
-          itemId: String(row['itemId']),
-          itemName: String(row['itemName']),
-          sku: String(row['sku'] ?? ''),
-          deltaQty: Number(row['deltaQty'] ?? 0),
-          movementType: String(row['movementType'] ?? 'ADJUSTMENT') as StockMovementType,
-          referenceId: String(row['referenceId'] ?? ''),
-          note: String(row['note'] ?? ''),
-          movementDate: String(row['movementDate']),
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          itemId: normStr(pickField(row, 'itemId', 'item_id')),
+          itemName: normStr(pickField(row, 'itemName', 'item_name')),
+          sku: normStr(pickField(row, 'sku', 'sku')),
+          deltaQty: normNum(pickField(row, 'deltaQty', 'delta_qty'), 0),
+          movementType: normStr(pickField(row, 'movementType', 'movement_type'), 'ADJUSTMENT') as StockMovementType,
+          referenceId: normStr(pickField(row, 'referenceId', 'reference_id')),
+          note: normStr(pickField(row, 'note', 'note')),
+          movementDate: normStr(pickField(row, 'movementDate', 'movement_date')),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     for (const row of c.purchases ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertPurchaseRow(
         db,
         {
-          id: String(row['id']),
-          billNumber: String(row['billNumber']),
-          supplierName: String(row['supplierName']),
-          supplierGstin: String(row['supplierGstin'] ?? ''),
-          supplierStateCode: String(row['supplierStateCode'] ?? '27'),
-          supplierStateName: String(row['supplierStateName'] ?? 'Maharashtra'),
-          taxMode: String(row['taxMode'] ?? 'INTRA_STATE') as PurchaseBill['taxMode'],
-          billDate: String(row['billDate']),
-          dueDate: String(row['dueDate']),
-          status: String(row['status'] ?? 'Received') as PurchaseStatus,
-          subtotal: Number(row['subtotal'] ?? 0),
-          cgstTotal: Number(row['cgstTotal'] ?? 0),
-          sgstTotal: Number(row['sgstTotal'] ?? 0),
-          igstTotal: Number(row['igstTotal'] ?? 0),
-          roundOff: Number(row['roundOff'] ?? 0),
-          grandTotal: Number(row['grandTotal'] ?? 0),
-          amountPaid: Number(row['amountPaid'] ?? 0),
-          notes: String(row['notes'] ?? ''),
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          billNumber: normStr(pickField(row, 'billNumber', 'bill_number')),
+          supplierName: normStr(pickField(row, 'supplierName', 'supplier_name')),
+          supplierGstin: normStr(pickField(row, 'supplierGstin', 'supplier_gstin')),
+          supplierStateCode: normStr(pickField(row, 'supplierStateCode', 'supplier_state_code'), '27'),
+          supplierStateName: normStr(pickField(row, 'supplierStateName', 'supplier_state_name'), 'Maharashtra'),
+          taxMode: normStr(pickField(row, 'taxMode', 'tax_mode'), 'INTRA_STATE') as PurchaseBill['taxMode'],
+          billDate: normStr(pickField(row, 'billDate', 'bill_date')),
+          dueDate: normStr(pickField(row, 'dueDate', 'due_date')),
+          status: normStr(pickField(row, 'status', 'status'), 'Received') as PurchaseStatus,
+          subtotal: normNum(pickField(row, 'subtotal', 'subtotal'), 0),
+          cgstTotal: normNum(pickField(row, 'cgstTotal', 'cgst_total'), 0),
+          sgstTotal: normNum(pickField(row, 'sgstTotal', 'sgst_total'), 0),
+          igstTotal: normNum(pickField(row, 'igstTotal', 'igst_total'), 0),
+          roundOff: normNum(pickField(row, 'roundOff', 'round_off'), 0),
+          grandTotal: normNum(pickField(row, 'grandTotal', 'grand_total'), 0),
+          amountPaid: normNum(pickField(row, 'amountPaid', 'amount_paid'), 0),
+          notes: normStr(pickField(row, 'notes', 'notes')),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     for (const row of c.purchase_items ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertPurchaseItemRow(
         db,
         {
-          id: String(row['id']),
-          purchaseId: String(row['purchaseId']),
-          itemId: String(row['itemId']),
-          itemName: String(row['itemName']),
-          sku: String(row['sku'] ?? ''),
-          hsnSac: String(row['hsnSac'] ?? ''),
-          unit: String(row['unit'] ?? 'PCS'),
-          qty: Number(row['qty'] ?? 1),
-          rate: Number(row['rate'] ?? 0),
-          discountPct: Number(row['discountPct'] ?? 0),
-          gstRate: Number(row['gstRate'] ?? 18),
-          taxableValue: Number(row['taxableValue'] ?? 0),
-          cgstAmount: Number(row['cgstAmount'] ?? 0),
-          sgstAmount: Number(row['sgstAmount'] ?? 0),
-          igstAmount: Number(row['igstAmount'] ?? 0),
-          lineTotal: Number(row['lineTotal'] ?? 0),
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          purchaseId: normStr(pickField(row, 'purchaseId', 'purchase_id')),
+          itemId: normStr(pickField(row, 'itemId', 'item_id')),
+          itemName: normStr(pickField(row, 'itemName', 'item_name')),
+          sku: normStr(pickField(row, 'sku', 'sku')),
+          hsnSac: normStr(pickField(row, 'hsnSac', 'hsn_sac')),
+          unit: normStr(pickField(row, 'unit', 'unit'), 'PCS'),
+          qty: normNum(pickField(row, 'qty', 'qty'), 1),
+          rate: normNum(pickField(row, 'rate', 'rate'), 0),
+          discountPct: normNum(pickField(row, 'discountPct', 'discount_pct'), 0),
+          gstRate: normNum(pickField(row, 'gstRate', 'gst_rate'), 18),
+          taxableValue: normNum(pickField(row, 'taxableValue', 'taxable_value'), 0),
+          cgstAmount: normNum(pickField(row, 'cgstAmount', 'cgst_amount'), 0),
+          sgstAmount: normNum(pickField(row, 'sgstAmount', 'sgst_amount'), 0),
+          igstAmount: normNum(pickField(row, 'igstAmount', 'igst_amount'), 0),
+          lineTotal: normNum(pickField(row, 'lineTotal', 'line_total'), 0),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     for (const row of c.dispatches ?? []) {
+      const id = normStr(pickField(row, 'id', 'id')).trim();
+      if (!id) continue;
       insertDispatchRow(
         db,
         {
-          id: String(row['id']),
-          dispatchNumber: String(row['dispatchNumber']),
-          customerId: String(row['customerId']),
-          customerName: String(row['customerName']),
-          orderId: row['orderId'] ? String(row['orderId']) : null,
-          orderNumber: String(row['orderNumber'] ?? ''),
-          orderItemId: row['orderItemId'] ? String(row['orderItemId']) : null,
-          itemId: String(row['itemId']),
-          itemName: String(row['itemName']),
-          sku: String(row['sku'] ?? ''),
-          unit: String(row['unit'] ?? 'PCS'),
-          orderedQty: Number(row['orderedQty'] ?? 0),
-          dispatchedQty: Number(row['dispatchedQty'] ?? 0),
-          dispatchDate: String(row['dispatchDate']),
-          transporterName: String(row['transporterName'] ?? ''),
-          vehicleNumber: String(row['vehicleNumber'] ?? ''),
-          lrNumber: String(row['lrNumber'] ?? ''),
-          notes: String(row['notes'] ?? ''),
-          updatedAt: String(row['updatedAt']),
-          deletedAt: row['deletedAt'] ? String(row['deletedAt']) : null,
-          version: Number(row['version'] ?? 1),
+          id,
+          dispatchNumber: normStr(pickField(row, 'dispatchNumber', 'dispatch_number')),
+          customerId: normStr(pickField(row, 'customerId', 'customer_id')),
+          customerName: normStr(pickField(row, 'customerName', 'customer_name')),
+          orderId: normNullableStr(pickField(row, 'orderId', 'order_id')),
+          orderNumber: normStr(pickField(row, 'orderNumber', 'order_number')),
+          orderItemId: normNullableStr(pickField(row, 'orderItemId', 'order_item_id')),
+          itemId: normStr(pickField(row, 'itemId', 'item_id')),
+          itemName: normStr(pickField(row, 'itemName', 'item_name')),
+          sku: normStr(pickField(row, 'sku', 'sku')),
+          unit: normStr(pickField(row, 'unit', 'unit'), 'PCS'),
+          orderedQty: normNum(pickField(row, 'orderedQty', 'ordered_qty'), 0),
+          dispatchedQty: normNum(pickField(row, 'dispatchedQty', 'dispatched_qty'), 0),
+          dispatchDate: normStr(pickField(row, 'dispatchDate', 'dispatch_date')),
+          transporterName: normStr(pickField(row, 'transporterName', 'transporter_name')),
+          vehicleNumber: normStr(pickField(row, 'vehicleNumber', 'vehicle_number')),
+          lrNumber: normStr(pickField(row, 'lrNumber', 'lr_number')),
+          notes: normStr(pickField(row, 'notes', 'notes')),
+          updatedAt: normUpdatedAt(pickField(row, 'updatedAt', 'updated_at'), fallbackTs),
+          deletedAt: normDeletedAt(pickField(row, 'deletedAt', 'deleted_at')),
+          version: normNum(pickField(row, 'version', 'version'), 1),
         },
         false,
       );
     }
 
     db.run(`INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('last_synced_at', ?)`, [
-      response.serverTime,
+      fallbackTs,
     ]);
     db.run(`INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('active_workspace_id', ?)`, [
       response.workspace.id,

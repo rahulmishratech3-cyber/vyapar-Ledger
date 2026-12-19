@@ -49,6 +49,53 @@ const TABLE_LABELS: Record<SyncEntityTable, string> = {
 
 const KNOWN_TABLES = Object.keys(TABLE_LABELS) as SyncEntityTable[];
 
+interface RestoreSummary {
+  workspaceName: string;
+  restoredCount: number;
+  skippedCount: number;
+  activeTotal: number;
+  deletedTotal: number;
+  activeByTable: Partial<Record<SyncEntityTable, number>>;
+}
+
+function isDeletedValue(value: unknown): boolean {
+  if (value === null || value === undefined) return false;
+  const s = String(value).trim().toLowerCase();
+  return s !== '' && s !== 'null' && s !== 'undefined';
+}
+
+function buildRestoreSummary(result: BackupRestoreResponse): RestoreSummary {
+  const activeByTable: Partial<Record<SyncEntityTable, number>> = {};
+  let activeTotal = 0;
+  let deletedTotal = 0;
+
+  for (const t of KNOWN_TABLES) {
+    const rows = result.changes[t] ?? [];
+    if (rows.length === 0) continue;
+    let active = 0;
+    for (const row of rows) {
+      if (isDeletedValue(row['deletedAt'] ?? row['deleted_at'])) {
+        deletedTotal++;
+      } else {
+        active++;
+        activeTotal++;
+      }
+    }
+    if (active > 0) {
+      activeByTable[t] = active;
+    }
+  }
+
+  return {
+    workspaceName: result.workspace.name,
+    restoredCount: result.restoredCount,
+    skippedCount: result.skippedCount,
+    activeTotal,
+    deletedTotal,
+    activeByTable,
+  };
+}
+
 interface ParsedFilePreview {
   fileName: string;
   sourceLabel: string;
@@ -191,6 +238,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [restoreSummary, setRestoreSummary] = useState<RestoreSummary | null>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -205,6 +253,7 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
   const clearFeedback = () => {
     setErrorMsg(null);
     setSuccessMsg(null);
+    setRestoreSummary(null);
     setConfirmReplace(false);
     setConfirmPushReplace(false);
   };
@@ -258,10 +307,20 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
           'Failed to restore backup into PostgreSQL.',
         );
         await applyServerRestoreResult(result);
-        const msg = `Restored ${result.restoredCount} records into ${result.workspace.name}${
-          result.skippedCount > 0 ? ` (${result.skippedCount} skipped)` : ''
-        }.`;
-        setSuccessMsg(msg);
+        const summary = buildRestoreSummary(result);
+        setRestoreSummary(summary);
+        const msg =
+          result.restoredCount === 0 && result.skippedCount > 0
+            ? `0 records restored into ${result.workspace.name}; ${result.skippedCount} records were skipped because matching IDs already belong to another workspace or were invalid.`
+            : `Restored ${result.restoredCount} records into ${result.workspace.name}${
+                result.skippedCount > 0 ? ` (${result.skippedCount} skipped)` : ''
+              }.`;
+        if (result.restoredCount === 0 && result.skippedCount > 0) {
+          setErrorMsg(msg);
+          setSuccessMsg(null);
+        } else {
+          setSuccessMsg(msg);
+        }
         setConfirmReplace(false);
         onRestored(msg, { skipAutoSync: true });
       } else {
@@ -339,17 +398,32 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
         'Failed to restore from external database.',
       );
       await applyServerRestoreResult(result);
-      // Clear credentials from memory after successful import
+      const summary = buildRestoreSummary(result);
+      const sourceLabel = externalPreview.sourceType === 'supabase' ? 'Supabase' : 'PostgreSQL';
+      // Clear credentials from memory after completed import
       setConnectionUrl('');
       setCaCert('');
       setCaCertName('');
       setExternalPreview(null);
       setConfirmReplace(false);
-      const msg = `Imported ${result.restoredCount} records from ${
-        externalPreview.sourceType === 'supabase' ? 'Supabase' : 'PostgreSQL'
-      } into ${result.workspace.name}.`;
-      setSuccessMsg(msg);
-      onRestored(msg, { skipAutoSync: true });
+      setRestoreSummary(summary);
+      if (result.restoredCount === 0 && result.skippedCount > 0) {
+        const msg = `0 records imported from ${sourceLabel} into ${result.workspace.name}; ${result.skippedCount} records were skipped because matching IDs already belong to another workspace or were invalid.`;
+        setErrorMsg(msg);
+        setSuccessMsg(null);
+        onRestored(msg, { skipAutoSync: true });
+      } else if (summary.activeTotal === 0 && result.restoredCount > 0) {
+        const msg = `Imported ${result.restoredCount} records from ${sourceLabel}, but all ${summary.deletedTotal} records are marked deleted and hidden from active ledger views.`;
+        setErrorMsg(msg);
+        setSuccessMsg(null);
+        onRestored(msg, { skipAutoSync: true });
+      } else {
+        const msg = `Imported ${result.restoredCount} records from ${sourceLabel} into ${result.workspace.name}${
+          result.skippedCount > 0 ? ` (${result.skippedCount} skipped)` : ''
+        }.`;
+        setSuccessMsg(msg);
+        onRestored(msg, { skipAutoSync: true });
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Import failed.');
     } finally {
@@ -614,9 +688,49 @@ export const DatabaseBackupModal: React.FC<DatabaseBackupModalProps> = ({
           )}
 
           {successMsg && (
-            <div className="flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-emerald-800">
-              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-              <span>{successMsg}</span>
+            <div className="space-y-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-emerald-900">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-start gap-2">
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span>{successMsg}</span>
+                </div>
+                {restoreSummary && (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    className="shrink-0 rounded-md bg-emerald-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-800"
+                  >
+                    Done — View Ledger
+                  </button>
+                )}
+              </div>
+              {restoreSummary && restoreSummary.activeTotal > 0 && (
+                <div className="space-y-2 border-t border-emerald-200/80 pt-2 text-[11px]">
+                  <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+                    {KNOWN_TABLES.filter((t) => (restoreSummary.activeByTable[t] ?? 0) > 0).map((t) => (
+                      <div
+                        key={t}
+                        className="flex items-center justify-between rounded bg-white/80 px-2 py-1 text-emerald-950"
+                      >
+                        <span className="truncate">{TABLE_LABELS[t]}</span>
+                        <span className="ml-2 font-mono font-semibold tabular-nums">
+                          {restoreSummary.activeByTable[t]}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {(restoreSummary.activeByTable.invoices ?? 0) === 0 &&
+                    ((restoreSummary.activeByTable.items ?? 0) > 0 ||
+                      (restoreSummary.activeByTable.sales_orders ?? 0) > 0 ||
+                      (restoreSummary.activeByTable.payments ?? 0) > 0) && (
+                      <p className="text-emerald-800">
+                        No GST Invoices were in this backup. View your restored records under{' '}
+                        <strong>Inventory</strong>, <strong>Sales Orders</strong>, and{' '}
+                        <strong>GST Invoices → Payments Received</strong>.
+                      </p>
+                    )}
+                </div>
+              )}
             </div>
           )}
 

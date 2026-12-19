@@ -1,6 +1,6 @@
 import dns from 'dns/promises';
 import net from 'net';
-import { eq } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import { Client } from 'pg';
 import { db } from './index.ts';
 import {
@@ -818,6 +818,18 @@ function normalizeRowForTable(
   }
 }
 
+function buildExcludedUpdateSet(tableName: SyncEntityTable): Record<string, ReturnType<typeof sql>> {
+  const updateSet: Record<string, ReturnType<typeof sql>> = {};
+  for (const col of SQL_COLUMNS[tableName]) {
+    if (col === 'id' || col === 'workspace_id') continue;
+    updateSet[snakeToCamel(col)] = sql`excluded.${sql.identifier(col)}`;
+  }
+  return updateSet;
+}
+
+const EXISTING_CHECK_CHUNK = 200;
+const UPSERT_BATCH_SIZE = 100;
+
 export async function restoreWorkspaceFromBackup(
   uid: string,
   email: string,
@@ -850,6 +862,7 @@ export async function restoreWorkspaceFromBackup(
       }
 
       const table = TABLE_MAP[tableName] as any;
+      const normalizedById = new Map<string, Record<string, unknown>>();
       for (const item of rawRows) {
         if (!item || typeof item !== 'object' || Array.isArray(item)) {
           skippedCount++;
@@ -865,26 +878,47 @@ export async function restoreWorkspaceFromBackup(
           skippedCount++;
           continue;
         }
+        normalizedById.set(String(normalized['id']), normalized);
+      }
 
-        const existing = await tx
-          .select({ workspaceId: table.workspaceId })
+      const allIds = Array.from(normalizedById.keys());
+      if (allIds.length === 0) continue;
+
+      // Batch check existing row owners so we never overwrite another workspace's row ID
+      const blockedIds = new Set<string>();
+      for (let i = 0; i < allIds.length; i += EXISTING_CHECK_CHUNK) {
+        const idChunk = allIds.slice(i, i + EXISTING_CHECK_CHUNK);
+        const existingRows = (await tx
+          .select({ id: table.id, workspaceId: table.workspaceId })
           .from(table)
-          .where(eq(table.id, String(normalized['id'])));
+          .where(inArray(table.id, idChunk))) as Array<{ id: string; workspaceId: string }>;
+        for (const row of existingRows) {
+          if (row.workspaceId !== workspace.id) {
+            blockedIds.add(String(row.id));
+          }
+        }
+      }
 
-        // Never overwrite another workspace's row ID
-        if (existing[0] && existing[0].workspaceId !== workspace.id) {
+      const rowsToUpsert: Array<Record<string, unknown>> = [];
+      for (const [id, row] of normalizedById.entries()) {
+        if (blockedIds.has(id)) {
           skippedCount++;
           continue;
         }
+        rowsToUpsert.push(row);
+      }
 
+      const updateSet = buildExcludedUpdateSet(tableName);
+      for (let i = 0; i < rowsToUpsert.length; i += UPSERT_BATCH_SIZE) {
+        const batch = rowsToUpsert.slice(i, i + UPSERT_BATCH_SIZE);
         await tx
           .insert(table)
-          .values(normalized)
+          .values(batch)
           .onConflictDoUpdate({
             target: table.id,
-            set: normalized,
+            set: updateSet,
           });
-        restoredCount++;
+        restoredCount += batch.length;
       }
     }
   });
